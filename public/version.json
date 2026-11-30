@@ -1,52 +1,52 @@
 {
-    "version": "0.1.8.202611301618",
-    "versionTag": "v0.1.8.202611301618",
-    "title": "MantraKey v0.1.8.202611301618",
-    "changelog": "1. 修复多域名/国际化域名关联时的密码派生基准与重复卡片问题：站点备注名与 serviceKey 彻底解耦，关联仅聚合 aliases 并自动折叠历史克隆分片与修复被污染的 serviceKey\n2. 扩展自动更新迁移至后台托管并新增「开启无感更新」桌面助手引导卡，CI 同步提供 Windows Inno Setup 一键安装器 (.exe)\n3. 全端主口令会话安全缓存 TTL 由 15 分钟缩短为 15 秒，网页气泡同步支持秒级实时倒计时与到期锁定",
-    "publishedAt": "2026-11-30 16:18:00",
-    "htmlUrl": "https://github.com/lylyuanliang/mantra-key/releases/tag/v0.1.8.202611301618",
+    "version": "0.1.9.202611301749",
+    "versionTag": "v0.1.9.202611301749",
+    "title": "MantraKey v0.1.9.202611301749",
+    "changelog": "1. 修复多域名/国际化域名关联时的密码派生基准与重复卡片问题：站点备注名与 serviceKey 彻底解耦，关联仅聚合 aliases 并自动折叠历史克隆分片与修复被污染的 serviceKey\n2. 修复扩展 Native Host 连通探测 (PING_NATIVE_HOST) 被心跳 PONG 拦截导致误报「需装助手」的问题，并优化离线秒级返回\n3. 全端主口令会话安全缓存 TTL 由 15 分钟缩短为 15 秒；修复 Android CI 海外 Runner 仓库镜像顺序以确保稳定发布",
+    "publishedAt": "2026-11-30 17:49:00",
+    "htmlUrl": "https://github.com/lylyuanliang/mantra-key/releases/tag/v0.1.9.202611301749",
     "artifacts": {
-        "mantra-key-chrome-extension-v0.1.8.202611301618.zip": {
-            "name": "mantra-key-chrome-extension-v0.1.8.202611301618.zip",
+        "mantra-key-chrome-extension-v0.1.9.202611301749.zip": {
+            "name": "mantra-key-chrome-extension-v0.1.9.202611301749.zip",
             "sha256": "",
             "size": 0,
             "sizeText": "待 CI 回写",
-            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-chrome-extension-v0.1.8.202611301618.zip"
+            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-chrome-extension-v0.1.9.202611301749.zip"
         },
-        "mantra-key-desktop-v0.1.8.202611301618-windows-x64.zip": {
-            "name": "mantra-key-desktop-v0.1.8.202611301618-windows-x64.zip",
+        "mantra-key-desktop-v0.1.9.202611301749-windows-x64.zip": {
+            "name": "mantra-key-desktop-v0.1.9.202611301749-windows-x64.zip",
             "sha256": "",
             "size": 0,
             "sizeText": "待 CI 回写",
-            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-desktop-v0.1.8.202611301618-windows-x64.zip"
+            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-desktop-v0.1.9.202611301749-windows-x64.zip"
         },
-        "MantraKey-Setup-v0.1.8.202611301618-windows-x64.exe": {
-            "name": "MantraKey-Setup-v0.1.8.202611301618-windows-x64.exe",
+        "MantraKey-Setup-v0.1.9.202611301749-windows-x64.exe": {
+            "name": "MantraKey-Setup-v0.1.9.202611301749-windows-x64.exe",
             "sha256": "",
             "size": 0,
             "sizeText": "待 CI 回写",
-            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/MantraKey-Setup-v0.1.8.202611301618-windows-x64.exe"
+            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/MantraKey-Setup-v0.1.9.202611301749-windows-x64.exe"
         },
-        "mantra-key-v0.1.8.202611301618-release.apk": {
-            "name": "mantra-key-v0.1.8.202611301618-release.apk",
+        "mantra-key-v0.1.9.202611301749-release.apk": {
+            "name": "mantra-key-v0.1.9.202611301749-release.apk",
             "sha256": "",
             "size": 0,
             "sizeText": "待 CI 回写",
-            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-v0.1.8.202611301618-release.apk"
+            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-v0.1.9.202611301749-release.apk"
         },
-        "mantra-key-v0.1.8.202611301618-debug.apk": {
-            "name": "mantra-key-v0.1.8.202611301618-debug.apk",
+        "mantra-key-v0.1.9.202611301749-debug.apk": {
+            "name": "mantra-key-v0.1.9.202611301749-debug.apk",
             "sha256": "",
             "size": 0,
             "sizeText": "待 CI 回写",
-            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-v0.1.8.202611301618-debug.apk"
+            "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-v0.1.9.202611301749-debug.apk"
         }
     },
-    "releaseDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-v0.1.8.202611301618-release.apk",
-    "debugDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-v0.1.8.202611301618-debug.apk",
+    "releaseDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-v0.1.9.202611301749-release.apk",
+    "debugDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-v0.1.9.202611301749-debug.apk",
     "releaseSha256": "",
     "debugSha256": "",
-    "extensionDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-chrome-extension-v0.1.8.202611301618.zip",
-    "desktopDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/mantra-key-desktop-v0.1.8.202611301618-windows-x64.zip",
-    "desktopInstallerDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202611301618/MantraKey-Setup-v0.1.8.202611301618-windows-x64.exe"
+    "extensionDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-chrome-extension-v0.1.9.202611301749.zip",
+    "desktopDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/mantra-key-desktop-v0.1.9.202611301749-windows-x64.zip",
+    "desktopInstallerDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.9.202611301749/MantraKey-Setup-v0.1.9.202611301749-windows-x64.exe"
 }
