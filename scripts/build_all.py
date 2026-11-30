@@ -321,7 +321,10 @@ def generate_checksums_and_metadata():
         "releaseSha256": artifacts_meta.get(f"mantra-key-v{VERSION}-release.apk", {}).get("sha256", ""),
         "debugSha256": artifacts_meta.get(f"mantra-key-v{VERSION}-debug.apk", {}).get("sha256", ""),
         "extensionDownloadUrl": artifacts_meta.get(f"mantra-key-chrome-extension-v{VERSION}.zip", {}).get("downloadUrl", ""),
-        "desktopDownloadUrl": artifacts_meta.get(f"mantra-key-desktop-v{VERSION}-windows-x64.zip", {}).get("downloadUrl", "")
+        "desktopDownloadUrl": artifacts_meta.get(f"mantra-key-desktop-v{VERSION}-windows-x64.zip", {}).get("downloadUrl", ""),
+        "desktopInstallerDownloadUrl": artifacts_meta.get(
+            f"MantraKey-Setup-v{VERSION}-windows-x64.exe", {}
+        ).get("downloadUrl", f"https://github.com/lylyuanliang/mantra-key/releases/download/v{VERSION}/MantraKey-Setup-v{VERSION}-windows-x64.exe")
     }
 
     with open(version_file, "w", encoding="utf-8") as f:

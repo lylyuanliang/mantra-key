@@ -128,6 +128,7 @@ def generate_notes(artifacts_dir, output_path, tag="v0.1.0", version_json_path="
         return non_latest[0] if non_latest else candidates[0]
 
     ext_file = pick_artifact(lambda f: "chrome-extension" in f and f.endswith(".zip"))
+    desk_setup_file = pick_artifact(lambda f: "setup" in f.lower() and f.endswith(".exe"))
     desk_file = pick_artifact(lambda f: "desktop" in f and f.endswith(".zip"))
     apk_rel_file = pick_artifact(lambda f: f.endswith(".apk") and "release" in f)
     apk_dbg_file = pick_artifact(lambda f: f.endswith(".apk") and "debug" in f)
@@ -149,7 +150,8 @@ def generate_notes(artifacts_dir, output_path, tag="v0.1.0", version_json_path="
         })
 
     add_artifact_info("🌐 **Chrome 浏览器扩展**", ext_file, "**Google Chrome / Edge**：符合 Web Store 规范，ZIP 根路径直含 manifest 与四规格 Icon，支持商店后台直接上传或解压测试。")
-    add_artifact_info("💻 **Windows 桌面中枢**", desk_file, "**Windows 10/11 x64**：内置桌面密码派生引擎、Native 消息中继桩与一键注册脚本 `install_host.bat`。")
+    add_artifact_info("💻 **Windows 安装器 (推荐)**", desk_setup_file, "**Windows 10/11 x64**：双击下一步静默安装桌面助手并自动注册 Chrome/Edge 无感自动更新通道，无需管理员权限。")
+    add_artifact_info("📦 **Windows 绿色便携包**", desk_file, "**Windows 10/11 x64**：内置桌面密码派生引擎、Native 消息中继桩与注册脚本 `install_host.bat`。")
     add_artifact_info("📱 **Android 正式版**", apk_rel_file, "**日常推荐使用**：Zero-DCE 纯净精简构建，集成原生 Autofill 自动填充框架与系统级安全输入法。")
     add_artifact_info("🛠️ **Android 调试版**", apk_dbg_file, "**内测排障版**：集成移动端真机诊断中枢与悬浮反馈球，便于开发者快速反馈与问题追踪。")
 
@@ -193,7 +195,7 @@ def generate_notes(artifacts_dir, output_path, tag="v0.1.0", version_json_path="
         "",
         "### 🚀 各端使用与部署指南",
         "- 🌐 **Chrome 商店与开发者加载**：下载扩展 ZIP 包后，在 Chrome 访问 `chrome://extensions/`，开启右上角“开发者模式”后将 ZIP 拖入或解压后点击“加载已解压的扩展程序”；亦可直接将本 ZIP 提交至 [Google Chrome Web Store 开发者控制台](https://chrome.google.com/webstore/devconsole/) 发布上线。",
-        "- 💻 **Windows 桌面端与代理桩**：解压桌面 ZIP 至固定目录，双击运行 `install_host.bat`，即可一键将原生通道注册至系统 Chrome / Edge，与浏览器扩展建立零拷贝 IPC 信道。",
+        "- 💻 **Windows 桌面助手与无感更新**：推荐直接下载 `MantraKey-Setup-*.exe` 双击完成安装，安装器将自动配置原生自动更新通道（无需手动解压与运行脚本）；高级用户亦可解压 `.zip` 便携包后双击 `install_host.bat`。",
         "- 📱 **Android 端安装**：在 Android 设备上直接下载 `.apk` 文件安装（若系统提示“未知来源应用安装”，选择“允许来自此来源的应用安装”即可）。",
         ""
     ])

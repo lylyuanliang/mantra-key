@@ -97,15 +97,34 @@ jobs:
       - name: Compile Release Binaries
         run: cargo build --release --bin mantra-desktop --bin mantra-native-proxy
 
-      - name: Package Windows Desktop Bundle
+      - name: Package Windows Desktop Bundle & Installer
+        shell: pwsh
         run: |
           python scripts/package_desktop.py --desktop target/release/mantra-desktop.exe --proxy target/release/mantra-native-proxy.exe --output dist-desktop/desktop-windows-x64.zip
+          New-Item -ItemType Directory -Force -Path dist-desktop/staging | Out-Null
+          Expand-Archive -Path dist-desktop/desktop-windows-x64.zip -DestinationPath dist-desktop/staging -Force
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          $appVer = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          & $iscc "/DAppVersion=$appVer" "/DSourceDir=$PWD\dist-desktop\staging" "/DOutputDir=$PWD\dist-desktop" "/DOutputBaseFilename=desktop-setup-windows-x64" scripts/mantra-desktop-installer.iss
+          Remove-Item -Recurse -Force dist-desktop/staging
+          if (-not (Test-Path dist-desktop/desktop-setup-windows-x64.exe)) {
+            throw "Windows installer exe was not generated!"
+          }
 
       - name: Upload Desktop Artifact
         uses: actions/upload-artifact@v4
         with:
           name: desktop-artifact
-          path: dist-desktop/desktop-windows-x64.zip
+          path: |
+            dist-desktop/desktop-windows-x64.zip
+            dist-desktop/desktop-setup-windows-x64.exe
           retention-days: 1
 
   # =========================================================================
@@ -259,11 +278,13 @@ jobs:
           mkdir -p release-assets
           EXT_NAME="mantra-key-chrome-extension-${{ env.TAG }}.zip"
           DESK_NAME="mantra-key-desktop-${{ env.TAG }}-windows-x64.zip"
+          DESK_SETUP_NAME="MantraKey-Setup-${{ env.TAG }}-windows-x64.exe"
           APK_REL_NAME="mantra-key-${{ env.TAG }}-release.apk"
           APK_DBG_NAME="mantra-key-${{ env.TAG }}-debug.apk"
 
           cp artifacts/extension/chrome-extension.zip "release-assets/$EXT_NAME"
           cp artifacts/desktop/desktop-windows-x64.zip "release-assets/$DESK_NAME"
+          cp artifacts/desktop/desktop-setup-windows-x64.exe "release-assets/$DESK_SETUP_NAME"
           cp artifacts/android/app-release.apk "release-assets/$APK_REL_NAME"
           cp artifacts/android/app-debug.apk "release-assets/$APK_DBG_NAME"
 
@@ -271,7 +292,7 @@ jobs:
           ls -lh release-assets
 
           cd release-assets
-          sha256sum "$EXT_NAME" "$DESK_NAME" "$APK_REL_NAME" "$APK_DBG_NAME" > SHA256SUMS.txt
+          sha256sum "$EXT_NAME" "$DESK_NAME" "$DESK_SETUP_NAME" "$APK_REL_NAME" "$APK_DBG_NAME" > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
 
