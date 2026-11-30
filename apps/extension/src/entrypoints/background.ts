@@ -85,6 +85,11 @@ export default defineBackground(() => {
         heartbeatManager?.stop();
         heartbeatManager = null;
         nativePort = null;
+        // 通道断开时立即唤醒所有等待中的请求，避免阻塞 2.5s~60s 超时
+        for (const [reqId, cb] of pendingRequests.entries()) {
+          pendingRequests.delete(reqId);
+          cb(null as unknown as ResponseEnvelope);
+        }
       });
 
       // 初始化 25 秒 PING/PONG 心跳管理器，防 Service Worker 冻结
@@ -97,16 +102,17 @@ export default defineBackground(() => {
           return;
         }
 
-        // PONG 心跳回显
-        if ((response as unknown as { action: string }).action === 'PONG') {
-          return;
-        }
-
-        // 匹配待处理的请求 ID 回调
+        // 优先匹配待处理的请求 ID 回调（包括 PING_NATIVE_HOST 主动发起的 PING 探测）
         if (response.id && pendingRequests.has(response.id)) {
           const callback = pendingRequests.get(response.id);
           pendingRequests.delete(response.id);
           callback?.(response);
+          return;
+        }
+
+        // 无待处理回调的 PONG 属于后台保活心跳回显，直接忽略
+        if ((response as unknown as { action: string }).action === 'PONG') {
+          return;
         }
       });
     } catch {
