@@ -13,31 +13,239 @@ export interface ExtensionUpdateInfo {
   changelog: string;
   downloadUrl: string;
   acceleratedDownloadUrl: string;
+  desktopDownloadUrl?: string;
+  acceleratedDesktopDownloadUrl?: string;
   sha256?: string;
 }
 
 export interface AutoUpdateResult {
   success: boolean;
   isNative: boolean;
+  needsNativeSetup?: boolean;
   message: string;
 }
 
+export type UpdateTaskStatus = 'idle' | 'updating' | 'reloading' | 'needs_native' | 'fallback' | 'error';
+
+export interface ExtensionUpdateTaskState {
+  status: UpdateTaskStatus;
+  targetVersion: string;
+  stageText: string;
+  percent: number;
+  message?: string;
+  isNative?: boolean;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export const UPDATE_TASK_STORAGE_KEY = 'mantrakey_extension_update_task';
+const UPDATE_TASK_STALE_MS = 90 * 1000;
+
+let activeBackgroundUpdatePromise: Promise<AutoUpdateResult> | null = null;
+
 /**
- * 触发全自动静默升级流程
- * 优先调用 Native Messaging 驱动本地 Native Host 自动下载覆写；
- * 若未安装 Native Host 或连接断开，自动平滑降级为提示并下载 ZIP 包。
+ * 读取持久化中的扩展后台更新任务状态（超时或已升级至目标版本时自动失效）
+ */
+export async function getExtensionUpdateTaskState(): Promise<ExtensionUpdateTaskState | null> {
+  if (!chrome.storage?.local?.get) return null;
+  try {
+    const stored = await chrome.storage.local.get(UPDATE_TASK_STORAGE_KEY);
+    const task = stored?.[UPDATE_TASK_STORAGE_KEY] as ExtensionUpdateTaskState | undefined;
+    if (!task || !task.status || task.status === 'idle') {
+      return null;
+    }
+
+    const currentVersion = getCurrentExtensionVersion();
+    if (task.targetVersion && compareVersions(currentVersion, task.targetVersion) <= 0) {
+      await clearExtensionUpdateTaskState();
+      return null;
+    }
+
+    if (Date.now() - (task.updatedAt || task.startedAt || 0) > UPDATE_TASK_STALE_MS) {
+      await clearExtensionUpdateTaskState();
+      return null;
+    }
+
+    return task;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveExtensionUpdateTaskState(task: ExtensionUpdateTaskState): Promise<void> {
+  if (!chrome.storage?.local?.set) return;
+  try {
+    await chrome.storage.local.set({ [UPDATE_TASK_STORAGE_KEY]: task });
+  } catch {}
+}
+
+export async function clearExtensionUpdateTaskState(): Promise<void> {
+  if (!chrome.storage?.local?.remove) return;
+  try {
+    await chrome.storage.local.remove(UPDATE_TASK_STORAGE_KEY);
+  } catch {}
+}
+
+/**
+ * 在 Background Service Worker 中执行扩展自动更新全流程
+ * 彻底解耦 Popup 生命周期：即使弹窗关闭，后台仍继续拉取、覆写并触发 reload 或降级下载
+ */
+export function runExtensionUpdateTaskInBackground(
+  payload: Record<string, any>,
+  sendNativeFn: (reqPayload: Record<string, any>) => Promise<any>,
+  options: { reloadDelayMs?: number; progressIntervalMs?: number } = {}
+): Promise<AutoUpdateResult> {
+  if (activeBackgroundUpdatePromise) {
+    return activeBackgroundUpdatePromise;
+  }
+
+  const reloadDelayMs = options.reloadDelayMs ?? 800;
+  const progressIntervalMs = options.progressIntervalMs ?? 450;
+  const targetVersion = String(payload?.latestVersion || '').replace(/^v/i, '');
+  const startedAt = Date.now();
+
+  activeBackgroundUpdatePromise = (async () => {
+    let progressPercent = 12;
+    let settled = false;
+
+    const writeProgress = async (
+      status: UpdateTaskStatus,
+      stageText: string,
+      percent: number,
+      extra?: Partial<ExtensionUpdateTaskState>
+    ) => {
+      await saveExtensionUpdateTaskState({
+        status,
+        targetVersion,
+        stageText,
+        percent,
+        startedAt,
+        updatedAt: Date.now(),
+        ...extra,
+      });
+    };
+
+    await writeProgress('updating', '正在连接本地原生更新代理...', progressPercent);
+    if (chrome.action?.setBadgeText) {
+      try {
+        await chrome.action.setBadgeText({ text: 'UPD' });
+      } catch {}
+    }
+
+    const progressTimer = setInterval(() => {
+      if (settled) return;
+      if (progressPercent < 88) {
+        const step = progressPercent < 40 ? 9 : progressPercent < 70 ? 6 : 3;
+        progressPercent = Math.min(88, progressPercent + step);
+      }
+      const stageText =
+        progressPercent < 36
+          ? '正在连接本地原生更新代理...'
+          : progressPercent < 68
+            ? '正在通过加速镜像拉取更新包...'
+            : '正在解压并覆写扩展目录...';
+      writeProgress('updating', stageText, progressPercent).catch(() => {});
+    }, progressIntervalMs);
+
+    try {
+      const nativeRes = await sendNativeFn(payload).catch(() => null);
+      settled = true;
+      clearInterval(progressTimer);
+
+      if (nativeRes && nativeRes.status === 'ok') {
+        const msg = nativeRes.message || '更新成功，正在重新加载扩展';
+        await writeProgress('reloading', '🎉 本地文件覆写完成，正在热重载扩展...', 100, {
+          isNative: true,
+          message: msg,
+        });
+        if (chrome.storage?.local?.remove) {
+          try {
+            await chrome.storage.local.remove(UPDATE_CACHE_STORAGE_KEY);
+          } catch {}
+        }
+        await syncExtensionBadge(false);
+        setTimeout(() => {
+          try {
+            chrome.runtime.reload();
+          } catch {}
+        }, reloadDelayMs);
+
+        return {
+          success: true,
+          isNative: true,
+          message: msg,
+        };
+      }
+
+      const allowFallback = Boolean(payload?.allowFallbackDownload);
+      if (allowFallback) {
+        const fallbackUrl = String(payload?.downloadUrl || payload?.directDownloadUrl || '');
+        const fallbackMsg = '本地未运行 Native 代理，已通过浏览器下载更新包，解压覆盖后刷新即可';
+        await writeProgress('fallback', '未检测到本地原生服务，已切换浏览器下载离线包', 100, {
+          isNative: false,
+          message: fallbackMsg,
+        });
+        await syncExtensionBadge(true);
+        if (fallbackUrl && chrome.tabs?.create) {
+          chrome.tabs.create({ url: fallbackUrl });
+        }
+        return {
+          success: false,
+          isNative: false,
+          message: fallbackMsg,
+        };
+      }
+
+      const guideMsg = '未检测到桌面更新助手，请先下载安装一次（.exe）即可永久支持无感更新';
+      await writeProgress('needs_native', '未检测到桌面更新助手，请按下方指引安装激活', 100, {
+        isNative: false,
+        message: guideMsg,
+      });
+      await syncExtensionBadge(true);
+      return {
+        success: false,
+        isNative: false,
+        needsNativeSetup: true,
+        message: guideMsg,
+      };
+    } finally {
+      settled = true;
+      clearInterval(progressTimer);
+      activeBackgroundUpdatePromise = null;
+    }
+  })();
+
+  return activeBackgroundUpdatePromise;
+}
+
+/**
+ * 触发全自动静默升级流程（委托 Background 后台持久执行，监听进度并实时回显）
+ * 若弹窗中途关闭，后台任务不受任何影响，仍会完成热重载或降级下载。
  */
 export async function performExtensionAutoUpdate(
   info: ExtensionUpdateInfo,
   onProgress?: (statusText: string, percent?: number) => void
 ): Promise<AutoUpdateResult> {
-  let progressPercent = 12;
-  onProgress?.('正在连接本地原生更新代理...', progressPercent);
+  onProgress?.('正在连接本地原生更新代理...', 12);
 
+  let storageListener: ((changes: Record<string, chrome.storage.StorageChange>, areaName: string) => void) | null = null;
+  let sawBackgroundProgress = false;
+
+  if (chrome.storage?.onChanged?.addListener) {
+    storageListener = (changes, areaName) => {
+      if (areaName !== 'local' || !changes[UPDATE_TASK_STORAGE_KEY]) return;
+      const next = changes[UPDATE_TASK_STORAGE_KEY].newValue as ExtensionUpdateTaskState | undefined;
+      if (!next) return;
+      sawBackgroundProgress = true;
+      onProgress?.(next.stageText, next.percent);
+    };
+    chrome.storage.onChanged.addListener(storageListener);
+  }
+
+  let progressPercent = 12;
   let settled = false;
-  // Native Host 单次 RPC 期间推进阶段进度（封顶 88%，待真实结果返回后再置 100%）
-  const progressTimer = setInterval(() => {
-    if (settled) return;
+  const fallbackProgressTimer = setInterval(() => {
+    if (settled || sawBackgroundProgress) return;
     if (progressPercent < 88) {
       const step = progressPercent < 40 ? 9 : progressPercent < 70 ? 6 : 3;
       progressPercent = Math.min(88, progressPercent + step);
@@ -53,7 +261,6 @@ export async function performExtensionAutoUpdate(
 
   let res: any;
   try {
-    // 1. 发送消息给 background 执行 Native 请求
     res = await new Promise<any>((resolve) => {
       chrome.runtime.sendMessage({
         action: 'EXECUTE_EXTENSION_AUTO_UPDATE',
@@ -71,15 +278,21 @@ export async function performExtensionAutoUpdate(
     });
   } finally {
     settled = true;
-    clearInterval(progressTimer);
+    clearInterval(fallbackProgressTimer);
+    if (storageListener && chrome.storage?.onChanged?.removeListener) {
+      chrome.storage.onChanged.removeListener(storageListener);
+    }
   }
+
+  const handledByBackground = Boolean(res?.handledByBackground);
 
   if (res && res.status === 'ok') {
     onProgress?.('🎉 本地文件覆写完成，正在热重载扩展...', 100);
-    // 延迟 800ms 触发 reload 确保状态渲染与动画完成
-    setTimeout(() => {
-      chrome.runtime.reload();
-    }, 800);
+    if (!handledByBackground) {
+      setTimeout(() => {
+        chrome.runtime.reload();
+      }, 800);
+    }
     return {
       success: true,
       isNative: true,
@@ -87,14 +300,44 @@ export async function performExtensionAutoUpdate(
     };
   }
 
-  // 2. 原生代理不可用时平滑降级为浏览器下载
+  if (res && res.status === 'needs_native') {
+    onProgress?.('未检测到桌面更新助手，请先安装激活无感更新', 100);
+    return {
+      success: false,
+      isNative: false,
+      needsNativeSetup: true,
+      message: res?.message || '未检测到桌面更新助手，请安装一次后再点击检测更新',
+    };
+  }
+
   onProgress?.('未检测到本地原生服务，已切换浏览器下载离线包', 100);
-  chrome.tabs.create({ url: info.acceleratedDownloadUrl });
+  if (!handledByBackground) {
+    chrome.tabs.create({ url: info.acceleratedDownloadUrl });
+  }
   return {
     success: false,
     isNative: false,
-    message: '本地未运行 Native 代理，已通过浏览器下载更新包，解压覆盖后刷新即可'
+    message: handledByBackground && res?.message
+      ? res.message
+      : '本地未运行 Native 代理，已通过浏览器下载更新包，解压覆盖后刷新即可'
   };
+}
+
+/**
+ * 主动探测本地桌面原生更新助手是否已安装并连通
+ */
+export async function pingNativeUpdateHost(): Promise<boolean> {
+  if (!chrome.runtime?.sendMessage) return false;
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ action: 'PING_NATIVE_HOST' }, (res) => {
+        const _err = chrome.runtime.lastError;
+        resolve(Boolean(res?.ok));
+      });
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 export interface CachedExtensionUpdate {
@@ -286,6 +529,12 @@ export async function checkExtensionUpdate(): Promise<ExtensionUpdateInfo | null
   const rawUrl = remoteData.extensionDownloadUrl ||
     `https://github.com/${GITHUB_REPO}/releases/download/${verTag}/mantra-key-chrome-extension-${verTag}.zip`;
   const acceleratedUrl = rawUrl.startsWith('http') ? `${ACCELERATOR_PREFIX}${rawUrl}` : rawUrl;
+  const rawDesktopUrl = remoteData.desktopInstallerDownloadUrl ||
+    remoteData.desktopDownloadUrl ||
+    `https://github.com/${GITHUB_REPO}/releases/download/${verTag}/MantraKey-Setup-${verTag}-windows-x64.exe`;
+  const acceleratedDesktopUrl = rawDesktopUrl.startsWith('http')
+    ? `${ACCELERATOR_PREFIX}${rawDesktopUrl}`
+    : rawDesktopUrl;
 
   const info: ExtensionUpdateInfo = {
     hasUpdate,
@@ -295,6 +544,8 @@ export async function checkExtensionUpdate(): Promise<ExtensionUpdateInfo | null
     changelog: remoteData.changelog || '功能优化与稳定性升级',
     downloadUrl: rawUrl,
     acceleratedDownloadUrl: acceleratedUrl,
+    desktopDownloadUrl: rawDesktopUrl,
+    acceleratedDesktopDownloadUrl: acceleratedDesktopUrl,
   };
 
   await saveCachedExtensionUpdate(info);

@@ -39,10 +39,14 @@ import {
 import {
   checkExtensionUpdate,
   getCachedExtensionUpdate,
+  getExtensionUpdateTaskState,
   hasNewUpdateBadge,
   isUpdateCacheStale,
   performExtensionAutoUpdate,
+  pingNativeUpdateHost,
+  UPDATE_TASK_STORAGE_KEY,
   type ExtensionUpdateInfo,
+  type ExtensionUpdateTaskState,
 } from '../../utils/update';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -52,11 +56,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 扩展自动更新提醒条与内嵌进度条
   const updateBanner = document.getElementById('update-banner') as HTMLElement | null;
   const updateBannerText = document.getElementById('update-banner-text') as HTMLElement | null;
+  const btnNativeStatusChip = document.getElementById('btn-native-status-chip') as HTMLButtonElement | null;
   const btnDownloadUpdate = document.getElementById('btn-download-update') as HTMLButtonElement | null;
   const updateProgressWrap = document.getElementById('update-progress-wrap') as HTMLElement | null;
   const updateProgressFill = document.getElementById('update-progress-fill') as HTMLElement | null;
   const updateProgressStage = document.getElementById('update-progress-stage') as HTMLElement | null;
   const updateProgressPercent = document.getElementById('update-progress-percent') as HTMLElement | null;
+  const updateNativeGuide = document.getElementById('update-native-guide') as HTMLElement | null;
+  const btnCloseNativeGuide = document.getElementById('btn-close-native-guide') as HTMLButtonElement | null;
+  const btnDownloadDesktopInstaller = document.getElementById('btn-download-desktop-installer') as HTMLButtonElement | null;
+  const btnRetryNativePing = document.getElementById('btn-retry-native-ping') as HTMLButtonElement | null;
+  const btnManualDownloadExt = document.getElementById('btn-manual-download-ext') as HTMLButtonElement | null;
 
   const headerCanaryChip = document.getElementById('header-canary-chip') as HTMLElement;
   const headerCanaryText = document.getElementById('header-canary-text') as HTMLElement;
@@ -842,9 +852,80 @@ document.addEventListener('DOMContentLoaded', async () => {
     resetUpdateProgress();
   };
 
+  const showNativeGuide = (visible: boolean) => {
+    if (updateNativeGuide) {
+      updateNativeGuide.style.display = visible ? 'flex' : 'none';
+    }
+  };
+
+  const renderNativeStatusChip = (isReady: boolean) => {
+    if (!btnNativeStatusChip) return;
+    btnNativeStatusChip.style.display = 'inline-block';
+    if (isReady) {
+      btnNativeStatusChip.classList.add('is-ready');
+      btnNativeStatusChip.textContent = '🟢 助手就绪';
+      btnNativeStatusChip.title = '桌面更新助手已连接，点击「一键更新」可后台无感升级';
+    } else {
+      btnNativeStatusChip.classList.remove('is-ready');
+      btnNativeStatusChip.textContent = '🔌 需装助手';
+      btnNativeStatusChip.title = '点击查看一键安装桌面更新助手指引';
+    }
+  };
+
+  const refreshNativeStatusChip = async (): Promise<boolean> => {
+    const ok = await pingNativeUpdateHost();
+    renderNativeStatusChip(ok);
+    if (ok) showNativeGuide(false);
+    return ok;
+  };
+
+  btnNativeStatusChip?.addEventListener('click', async () => {
+    if (!updateNativeGuide) return;
+    const isHidden = updateNativeGuide.style.display === 'none' || !updateNativeGuide.style.display;
+    showNativeGuide(isHidden);
+  });
+
+  btnCloseNativeGuide?.addEventListener('click', () => showNativeGuide(false));
+
+  btnDownloadDesktopInstaller?.addEventListener('click', () => {
+    const verTag = activeUpdateInfo?.versionTag || `v${activeUpdateInfo?.latestVersion || '0.1.7.202611300902'}`;
+    const url =
+      activeUpdateInfo?.acceleratedDesktopDownloadUrl ||
+      `https://ghproxy.net/https://github.com/lylyuanliang/mantra-key/releases/download/${verTag}/MantraKey-Setup-${verTag}-windows-x64.exe`;
+    chrome.tabs.create({ url });
+    showToast('已开始下载桌面助手 (.exe)，安装完成后点击「检测并更新」', 4500);
+  });
+
+  btnManualDownloadExt?.addEventListener('click', () => {
+    if (!activeUpdateInfo?.acceleratedDownloadUrl) return;
+    chrome.tabs.create({ url: activeUpdateInfo.acceleratedDownloadUrl });
+    showToast('已下载新版扩展 ZIP，解压覆盖原目录并在扩展页点刷新即可', 5000);
+  });
+
+  btnRetryNativePing?.addEventListener('click', async () => {
+    if (!btnRetryNativePing) return;
+    const orig = btnRetryNativePing.textContent;
+    btnRetryNativePing.disabled = true;
+    btnRetryNativePing.textContent = '⏳ 检测中...';
+    try {
+      const ok = await refreshNativeStatusChip();
+      if (ok) {
+        showToast('🎉 已检测到桌面助手，正在自动开始无感更新...');
+        showNativeGuide(false);
+        btnDownloadUpdate?.click();
+      } else {
+        showToast('未检测到原生通道：请确认已运行 .exe 安装包（或重启浏览器后再试）', 4000);
+      }
+    } finally {
+      btnRetryNativePing.disabled = false;
+      btnRetryNativePing.textContent = orig || '🔍 检测并更新';
+    }
+  });
+
   btnDownloadUpdate?.addEventListener('click', async () => {
     if (!activeUpdateInfo || !btnDownloadUpdate || isUpdatingExtension) return;
     isUpdatingExtension = true;
+    showNativeGuide(false);
     btnDownloadUpdate.disabled = true;
     btnDownloadUpdate.textContent = '⏳ 12%';
     setUpdateProgress('正在连接本地原生更新代理...', 12);
@@ -862,6 +943,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         setUpdateProgress('🎉 覆写完成，正在热重载扩展...', 100);
         btnDownloadUpdate.textContent = '✓ 已完成';
         showToast(updateResult.message);
+      } else if (updateResult.needsNativeSetup) {
+        setUpdateProgress('未检测到桌面更新助手，请按下方提示安装激活', 100, true);
+        renderNativeStatusChip(false);
+        showNativeGuide(true);
+        btnDownloadUpdate.disabled = false;
+        btnDownloadUpdate.textContent = '⚡ 重试更新';
       } else {
         setUpdateProgress('未检测到原生代理，已转为浏览器下载离线包', 100, true);
         showToast(updateResult.message, 5000);
@@ -873,17 +960,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  const applyTaskStateToUi = (task: ExtensionUpdateTaskState | null) => {
+    if (!task || !updateBanner || !updateBannerText || !btnDownloadUpdate) return;
+    if (task.status === 'updating' || task.status === 'reloading') {
+      isUpdatingExtension = true;
+      showNativeGuide(false);
+      updateBanner.style.display = 'flex';
+      updateBanner.classList.remove('is-loading');
+      if (task.targetVersion) {
+        updateBannerText.textContent = `🚀 密诀新版本 v${task.targetVersion} 可用！`;
+      }
+      btnDownloadUpdate.style.display = '';
+      btnDownloadUpdate.disabled = true;
+      btnDownloadUpdate.textContent = task.percent >= 100 ? '⏳ 完成中...' : `⏳ ${Math.round(task.percent)}%`;
+      setUpdateProgress(task.stageText, task.percent);
+    } else if (task.status === 'needs_native') {
+      isUpdatingExtension = false;
+      btnDownloadUpdate.style.display = '';
+      btnDownloadUpdate.disabled = false;
+      btnDownloadUpdate.textContent = '⚡ 重试更新';
+      setUpdateProgress(task.stageText, 100, true);
+      renderNativeStatusChip(false);
+      showNativeGuide(true);
+    } else if (task.status === 'fallback') {
+      isUpdatingExtension = false;
+      btnDownloadUpdate.style.display = '';
+      btnDownloadUpdate.disabled = false;
+      btnDownloadUpdate.textContent = '⚡ 重试更新';
+      setUpdateProgress(task.stageText, 100, true);
+    }
+  };
+
+  chrome.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName === 'local' && changes[UPDATE_TASK_STORAGE_KEY]) {
+      applyTaskStateToUi(changes[UPDATE_TASK_STORAGE_KEY].newValue as ExtensionUpdateTaskState | undefined || null);
+    }
+  });
+
   const initExtensionUpdateCheck = async () => {
-    const [cached, hasBadge] = await Promise.all([
+    const [cached, hasBadge, runningTask] = await Promise.all([
       getCachedExtensionUpdate(),
       hasNewUpdateBadge(),
+      getExtensionUpdateTaskState(),
     ]);
 
     if (cached?.info?.hasUpdate) {
       renderUpdateBanner(cached.info);
+      refreshNativeStatusChip().catch(() => {});
     } else if (hasBadge) {
       // 图标已有 NEW 角标但本地缓存缺失时先给出轻提示，防止几秒后突然下移布局
       renderPendingUpdateBanner();
+    }
+
+    if (runningTask && (runningTask.status === 'updating' || runningTask.status === 'reloading')) {
+      applyTaskStateToUi(runningTask);
     }
 
     const shouldRefresh = !cached || isUpdateCacheStale(cached) || (hasBadge && !cached.info.hasUpdate);
@@ -892,7 +1022,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const freshInfo = await checkExtensionUpdate();
     if (freshInfo) {
       renderUpdateBanner(freshInfo);
-    } else if (!cached?.info?.hasUpdate && updateBanner) {
+      if (freshInfo.hasUpdate) {
+        refreshNativeStatusChip().catch(() => {});
+      }
+      if (runningTask && (runningTask.status === 'updating' || runningTask.status === 'reloading')) {
+        applyTaskStateToUi(runningTask);
+      }
+    } else if (!cached?.info?.hasUpdate && !runningTask && updateBanner) {
       // 若网络失败且无可用缓存，收起临时拉取占位提示
       updateBanner.style.display = 'none';
       updateBanner.classList.remove('is-loading');

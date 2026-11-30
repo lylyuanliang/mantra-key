@@ -20,7 +20,11 @@ import {
   setDomainDisplayName,
 } from '../utils/storage';
 import { deriveSitePassword, RulePreset } from '../utils/crypto';
-import { checkExtensionUpdate } from '../utils/update';
+import {
+  checkExtensionUpdate,
+  clearExtensionUpdateTaskState,
+  runExtensionUpdateTaskInBackground,
+} from '../utils/update';
 
 const UPDATE_CHECK_ALARM_NAME = 'mantrakey_periodic_update_check';
 
@@ -37,8 +41,9 @@ export default defineBackground(() => {
   // 启动时立即检查更新（写入缓存并同步角标，供 Popup 秒级展示）
   runBackgroundUpdateCheck();
 
-  // 安装或升级后刷新缓存并清理旧角标
+  // 安装或升级后刷新缓存、清理残留更新任务状态并同步角标
   chrome.runtime.onInstalled?.addListener(() => {
+    clearExtensionUpdateTaskState().catch(() => {});
     runBackgroundUpdateCheck();
   });
 
@@ -444,29 +449,42 @@ export default defineBackground(() => {
       return true;
     }
 
-    // 8.6 执行扩展一键自动更新 (优先尝试 Native Host 原生覆写与热重载)
+    // 8.5b 探测本地桌面原生更新代理连通性 (支持安装完桌面助手后即时重连)
+    if (action === 'PING_NATIVE_HOST') {
+      if (!nativePort) {
+        connectToNativeDaemon();
+      }
+      sendNativeRequest('PING', {}).then((res) => {
+        sendResponse({ ok: Boolean(res && res.status === 'ok') });
+      }).catch(() => {
+        sendResponse({ ok: false });
+      });
+      return true;
+    }
+
+    // 8.6 执行扩展一键自动更新 (由后台 Service Worker 持久托管，弹窗关闭不中断)
     if (action === 'EXECUTE_EXTENSION_AUTO_UPDATE') {
       if (!nativePort) {
         connectToNativeDaemon();
       }
 
-      sendNativeRequest('AUTO_UPDATE_EXTENSION', payload).then((nativeRes) => {
-        if (nativeRes && nativeRes.status === 'ok') {
-          sendResponse({
-            status: 'ok',
-            isNative: true,
-            message: nativeRes.message || '原生静默更新完成',
-            data: nativeRes.data
-          });
-        } else {
-          sendResponse({
-            status: 'error',
-            isNative: false,
-            message: nativeRes?.message || 'Native Host 不可用或返回失败'
-          });
-        }
+      runExtensionUpdateTaskInBackground(
+        payload || {},
+        (reqPayload) => sendNativeRequest('AUTO_UPDATE_EXTENSION', reqPayload)
+      ).then((result) => {
+        sendResponse({
+          status: result.success ? 'ok' : (result.needsNativeSetup ? 'needs_native' : 'error'),
+          isNative: result.isNative,
+          handledByBackground: true,
+          message: result.message,
+        });
       }).catch((err) => {
-        sendResponse({ status: 'error', isNative: false, message: err?.message });
+        sendResponse({
+          status: 'error',
+          isNative: false,
+          handledByBackground: true,
+          message: err?.message || '自动更新异常',
+        });
       });
       return true;
     }

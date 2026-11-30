@@ -76,7 +76,10 @@
             <span class="update-banner-icon">🚀</span>
             <span class="update-banner-text" id="update-banner-text">发现新版本</span>
           </div>
-          <button type="button" class="btn-download-update" id="btn-download-update">⚡ 一键更新</button>
+          <div class="update-banner-actions">
+            <button type="button" class="native-status-chip" id="btn-native-status-chip" style="display: none;" title="点击查看无感更新助手配置">🔌 助手未激活</button>
+            <button type="button" class="btn-download-update" id="btn-download-update">⚡ 一键更新</button>
+          </div>
         </div>
         <div class="update-progress-wrap" id="update-progress-wrap" style="display: none;">
           <div class="update-progress-track">
@@ -86,6 +89,25 @@
             <span class="update-progress-stage" id="update-progress-stage">正在准备更新...</span>
             <span class="update-progress-percent" id="update-progress-percent">0%</span>
           </div>
+        </div>
+        <!-- 桌面更新助手引导卡 (未检测到 Native Host 时就地展开，支持直接下载安装包或检测重试) -->
+        <div class="update-native-guide" id="update-native-guide" style="display: none;">
+          <div class="native-guide-header">
+            <span class="native-guide-title">🧩 开启无感自动更新（仅需配置一次）</span>
+            <button type="button" class="btn-native-guide-close" id="btn-close-native-guide" title="收起">✕</button>
+          </div>
+          <p class="native-guide-desc">
+            受浏览器安全沙箱限制，扩展无法直接覆写磁盘文件。下载运行一次 Windows 桌面助手安装器（<code>.exe</code>），即可永久解锁后台静默更新；以后无需手动解压覆盖。
+          </p>
+          <div class="native-guide-steps">
+            <span>1. 下载并双击安装 <code>MantraKey-Setup.exe</code></span>
+            <span>2. 安装完成点击下方「检测连接并继续更新」</span>
+          </div>
+          <div class="native-guide-actions">
+            <button type="button" class="btn-guide-primary" id="btn-download-desktop-installer">📦 下载桌面安装器 (.exe)</button>
+            <button type="button" class="btn-guide-secondary" id="btn-retry-native-ping">🔍 检测并更新</button>
+          </div>
+          <button type="button" class="btn-guide-link" id="btn-manual-download-ext">仅手动下载新版扩展 ZIP（自行解压覆盖）</button>
         </div>
       </div>
 

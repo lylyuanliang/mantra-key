@@ -4,11 +4,15 @@ import {
   checkExtensionUpdate,
   compareVersions,
   getCachedExtensionUpdate,
+  getExtensionUpdateTaskState,
   hasNewUpdateBadge,
   isUpdateCacheStale,
   performExtensionAutoUpdate,
+  pingNativeUpdateHost,
+  runExtensionUpdateTaskInBackground,
   saveCachedExtensionUpdate,
   UPDATE_CACHE_STORAGE_KEY,
+  UPDATE_TASK_STORAGE_KEY,
   type ExtensionUpdateInfo,
 } from '../src/utils/update.ts';
 
@@ -22,6 +26,10 @@ let currentBadgeText = '';
     getManifest: () => ({ version: '0.1.3', version_name: '0.1.3.202611261647' }),
     reload: () => {},
     sendMessage: (msg: any, cb: (res: any) => void) => {
+      if (msg.action === 'PING_NATIVE_HOST') {
+        cb({ ok: true });
+        return;
+      }
       if (msg.action === 'EXECUTE_EXTENSION_AUTO_UPDATE') {
         if (msg.payload?.downloadUrl?.includes('fail')) {
           cb({ status: 'error', message: 'Native host not reachable' });
@@ -41,6 +49,10 @@ let currentBadgeText = '';
       get: async (key: string) => ({ [key]: storageState[key] }),
       set: async (items: Record<string, any>) => {
         Object.assign(storageState, items);
+      },
+      remove: async (key: string | string[]) => {
+        const arr = Array.isArray(key) ? key : [key];
+        arr.forEach((k) => delete storageState[k]);
       },
     },
   },
@@ -196,4 +208,101 @@ test('checkExtensionUpdate 应并发竞速采纳最快节点、写入缓存并�
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('runExtensionUpdateTaskInBackground 在弹窗关闭后仍能完成热重载且防重复并发', async () => {
+  delete storageState[UPDATE_TASK_STORAGE_KEY];
+  const origReload = chrome.runtime.reload;
+  let reloadCalls = 0;
+  let nativeCalls = 0;
+  chrome.runtime.reload = () => {
+    reloadCalls++;
+  };
+
+  try {
+    const p1 = runExtensionUpdateTaskInBackground(
+      { latestVersion: '0.1.8.202611301500', downloadUrl: 'https://example.com/ok.zip' },
+      async () => {
+        nativeCalls++;
+        await new Promise((r) => setTimeout(r, 40));
+        return { status: 'ok', message: '后台更新成功' };
+      },
+      { reloadDelayMs: 20, progressIntervalMs: 15 }
+    );
+    const p2 = runExtensionUpdateTaskInBackground(
+      { latestVersion: '0.1.8.202611301500', downloadUrl: 'https://example.com/ok.zip' },
+      async () => {
+        nativeCalls++;
+        return { status: 'ok' };
+      },
+      { reloadDelayMs: 20, progressIntervalMs: 15 }
+    );
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.strictEqual(nativeCalls, 1);
+    assert.strictEqual(r1.success, true);
+    assert.strictEqual(r2.success, true);
+    assert.strictEqual(storageState[UPDATE_TASK_STORAGE_KEY]?.status, 'reloading');
+    assert.strictEqual(storageState[UPDATE_TASK_STORAGE_KEY]?.percent, 100);
+
+    await new Promise((r) => setTimeout(r, 35));
+    assert.strictEqual(reloadCalls, 1);
+  } finally {
+    chrome.runtime.reload = origReload;
+  }
+});
+
+test('runExtensionUpdateTaskInBackground 原生不可用时默认进入 needs_native 引导态，显式降级时拉起下载页', async () => {
+  delete storageState[UPDATE_TASK_STORAGE_KEY];
+  (globalThis as any).__lastTabCreated = '';
+
+  const guideRes = await runExtensionUpdateTaskInBackground(
+    { latestVersion: '0.1.8.202611301500', downloadUrl: 'https://ghproxy.net/https://example.com/pkg.zip' },
+    async () => null,
+    { reloadDelayMs: 10, progressIntervalMs: 10 }
+  );
+
+  assert.strictEqual(guideRes.success, false);
+  assert.strictEqual(guideRes.isNative, false);
+  assert.strictEqual(guideRes.needsNativeSetup, true);
+  assert.strictEqual((globalThis as any).__lastTabCreated, '');
+  assert.strictEqual(storageState[UPDATE_TASK_STORAGE_KEY]?.status, 'needs_native');
+
+  const fallbackRes = await runExtensionUpdateTaskInBackground(
+    {
+      latestVersion: '0.1.8.202611301500',
+      downloadUrl: 'https://ghproxy.net/https://example.com/pkg.zip',
+      allowFallbackDownload: true,
+    },
+    async () => null,
+    { reloadDelayMs: 10, progressIntervalMs: 10 }
+  );
+  assert.strictEqual(fallbackRes.success, false);
+  assert.strictEqual((globalThis as any).__lastTabCreated, 'https://ghproxy.net/https://example.com/pkg.zip');
+  assert.strictEqual(storageState[UPDATE_TASK_STORAGE_KEY]?.status, 'fallback');
+
+  assert.strictEqual(await pingNativeUpdateHost(), true);
+});
+
+test('getExtensionUpdateTaskState 应在目标版本已升级或超时时自动清理状态', async () => {
+  storageState[UPDATE_TASK_STORAGE_KEY] = {
+    status: 'updating',
+    targetVersion: '0.1.3.202611261647', // 等于当前 mock 版本
+    stageText: '更新中',
+    percent: 50,
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  assert.strictEqual(await getExtensionUpdateTaskState(), null);
+  assert.strictEqual(storageState[UPDATE_TASK_STORAGE_KEY], undefined);
+
+  storageState[UPDATE_TASK_STORAGE_KEY] = {
+    status: 'updating',
+    targetVersion: '0.1.9.202611301500',
+    stageText: '更新中',
+    percent: 66,
+    startedAt: Date.now() - 120_000,
+    updatedAt: Date.now() - 120_000,
+  };
+  assert.strictEqual(await getExtensionUpdateTaskState(), null);
 });
