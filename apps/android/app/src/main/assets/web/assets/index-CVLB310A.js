@@ -109,7 +109,7 @@ const __vitePreload = function preload(baseModule, deps, importerUrl) {
   });
 };
 const acceleratorPrefix = "https://ghproxy.net/";
-const version = "0.1.7.202611300902";
+const version = "0.1.8.202611301618";
 const defaultConfig = {
   acceleratorPrefix,
   version
@@ -1150,9 +1150,9 @@ function setSessionMasterMantra(mantra) {
       var _a;
       sessionMasterMantra = "";
       if (topInput) topInput.value = "";
-      showToast("⏳ 15分钟会话保护期已过，主口令已自动隐蔽");
+      showToast("⏳ 15秒会话保护期已过，主口令已自动隐蔽");
       (_a = window.__refreshWebDAVRulesList) == null ? void 0 : _a.call(window);
-    }, 15 * 60 * 1e3);
+    }, 15 * 1e3);
   }
 }
 function showToast(message, duration = 2500) {

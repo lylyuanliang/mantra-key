@@ -1,6 +1,6 @@
 {
   "name": "@mantra-key/android-web",
-  "version": "0.1.7.202611300902",
+  "version": "0.1.8.202611301618",
   "private": true,
   "type": "module",
   "scripts": {

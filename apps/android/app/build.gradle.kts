@@ -11,8 +11,8 @@ android {
         applicationId = "com.mantrakey.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.1.7.202611300902"
+        versionCode = 14
+        versionName = "0.1.8.202611301618"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
