@@ -109,7 +109,7 @@ const __vitePreload = function preload(baseModule, deps, importerUrl) {
   });
 };
 const acceleratorPrefix = "https://ghproxy.net/";
-const version = "0.1.6.202611271527";
+const version = "0.1.7.202611300902";
 const defaultConfig = {
   acceleratorPrefix,
   version
@@ -1195,13 +1195,13 @@ function mountApp() {
       <main class="app-main">
         <!-- 1. 已存站点与密码速查清单 (有记录时置顶作为一等公民核心区) -->
         <section class="card vault-card" id="card-vault-list">
-          <div class="card-header">
-            <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="card-header vault-card-header">
+            <div class="vault-header-title-group">
               <span class="card-title">📚 已存站点与密码速查</span>
               <span class="vault-count-badge" id="count-synced-rules">0</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 6px;">
-              <button type="button" class="btn-vault-header-action btn-jump-to-create" id="btn-scroll-to-create" title="录入新站点与账号">➕ 录入新账号</button>
+            <div class="vault-header-actions">
+              <button type="button" class="btn-vault-header-action btn-jump-to-create" id="btn-scroll-to-create" title="录入新站点与账号">➕ 录入</button>
               <button type="button" class="btn-vault-header-action" id="btn-refresh-vault" title="刷新列表">🔄 刷新</button>
             </div>
           </div>

@@ -1,6 +1,6 @@
 {
   "name": "@mantra-key/extension",
-  "version": "0.1.6.202611271527",
+  "version": "0.1.7.202611300902",
   "private": true,
   "type": "module",
   "scripts": {
