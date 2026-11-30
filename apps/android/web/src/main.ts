@@ -31,7 +31,7 @@ import {
 export { toUnicodeDomain };
 
 /**
- * 移动端主口令内存会话管理器 (15分钟 TTL 安全生命周期)
+ * 移动端主口令内存会话管理器 (15秒 TTL 安全生命周期)
  */
 let sessionMasterMantra = '';
 let sessionMantraTimer: any = null;
@@ -66,9 +66,9 @@ export function setSessionMasterMantra(mantra: string) {
     sessionMantraTimer = setTimeout(() => {
       sessionMasterMantra = '';
       if (topInput) topInput.value = '';
-      showToast('⏳ 15分钟会话保护期已过，主口令已自动隐蔽');
+      showToast('⏳ 15秒会话保护期已过，主口令已自动隐蔽');
       (window as any).__refreshWebDAVRulesList?.();
-    }, 15 * 60 * 1000);
+    }, 15 * 1000);
   }
 }
 

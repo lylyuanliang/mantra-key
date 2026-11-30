@@ -12,6 +12,7 @@ import {
   getSessionState,
   unlockSession,
   lockSession,
+  DEFAULT_SESSION_TTL_SECONDS,
   getAccountsForDomain,
   saveAccountForDomain,
   deleteAccountFromDomain,
@@ -272,7 +273,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       sessionDot.classList.remove('locked');
       if (sessionStatusPill) {
         sessionStatusPill.classList.remove('locked');
-        sessionStatusPill.title = '记忆口令已就绪（15分钟物理清空）';
+        sessionStatusPill.title = '记忆口令已就绪（15秒物理清空）';
       }
       btnLockSession.style.display = 'inline-flex';
       btnLockSession.textContent = '清空';
@@ -325,11 +326,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const inputVal = inputMasterMantra.value.trim();
     if (inputVal) {
       if (inputVal !== activeMantra) {
-        const state = await unlockSession(inputVal, 900);
+        const state = await unlockSession(inputVal, DEFAULT_SESSION_TTL_SECONDS);
         isUnlocked = true;
         activeMantra = state.mantra;
         activeCanary = state.canary;
-        ttlRemaining = state.ttlRemaining || 900;
+        ttlRemaining = state.ttlRemaining || DEFAULT_SESSION_TTL_SECONDS;
         updateSessionView();
   await loadDomainAccounts();
       }

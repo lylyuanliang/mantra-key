@@ -39,7 +39,11 @@ import {
   matchDomainAlias,
   setDomainDisplayName,
   getDomainDisplayName,
+  unlockSession,
+  getSessionState,
+  DEFAULT_SESSION_TTL_SECONDS,
 } from '../src/utils/storage.ts';
+import { deriveSitePassword } from '../src/utils/crypto.ts';
 
 test('matchDomainAlias 通配与跨域模式匹配', () => {
   assert.strictEqual(matchDomainAlias('*.三毛机场.com', 'gw-1.三毛机场.com'), true);
@@ -148,4 +152,116 @@ test('addDomainAlias 与 removeDomainAlias 应支持增删关联镜像网站并�
   group = manifest.find((g) => g.unicodeDomain.includes('三毛机场'));
   assert.strictEqual(group?.associatedDomains.includes('node2.三毛机场.com'), false);
   assert.strictEqual(group?.associatedDomains.includes('new-flight-gw.org'), false);
+});
+
+test('Punycode 多域名关联不产生重复站点卡片、不污染 serviceKey 且密码派生完全一致', async () => {
+  // 清空测试存储确保独立验证
+  for (const k of Object.keys(mockStorage)) {
+    delete mockStorage[k];
+  }
+
+  // 1. 模拟用户在主域 xn--ehqx7tcnnope.com 保存原始账号（无自定义 serviceKey）
+  await saveAccountForDomain('xn--ehqx7tcnnope.com', {
+    username: 'lylyuanliang@gmail.com',
+    version: 1,
+    rulePreset: 'standard-16',
+    tag: 'Personal',
+  });
+
+  // 2. 设置站点中文备注名为 "三毛机场"，不应污染 serviceKey
+  await setDomainDisplayName('xn--ehqx7tcnnope.com', '三毛机场');
+  const directAccs = await getAccountsForDomain('xn--ehqx7tcnnope.com');
+  assert.strictEqual(directAccs.length, 1);
+  assert.strictEqual(directAccs[0].serviceKey, undefined);
+
+  // 3. 在子域/镜像站 gw-1.xn--ehqx7tcnnope.com 访问并手动点击关联
+  const linked1 = await linkDomainToExisting('gw-1.xn--ehqx7tcnnope.com', 'xn--ehqx7tcnnope.com');
+  const linked2 = await linkDomainToExisting('gw-2.xn--ehqx7tcnnope.com', 'xn--ehqx7tcnnope.com');
+  assert.strictEqual(linked1, true);
+  assert.strictEqual(linked2, true);
+
+  // 4. 校验全量清单：只能有 1 张三毛机场主卡片，不能产生 gw-1 / gw-2 重复卡片
+  const manifest = await getAllAccountsManifest();
+  assert.strictEqual(manifest.length, 1);
+  assert.strictEqual(manifest[0].domain, 'xn--ehqx7tcnnope.com');
+  assert.strictEqual(manifest[0].displayName, '三毛机场');
+  assert.ok(manifest[0].associatedDomains.includes('gw-1.三毛机场.com'));
+  assert.ok(manifest[0].associatedDomains.includes('gw-2.三毛机场.com'));
+
+  // 5. 校验在 gw-1 上获取账号时 serviceKey 为规范主域 xn--ehqx7tcnnope.com，且派生密码与主域完全一致
+  const mirrorAccs = await getAccountsForDomain('gw-1.xn--ehqx7tcnnope.com');
+  assert.strictEqual(mirrorAccs.length, 1);
+  assert.strictEqual(mirrorAccs[0].serviceKey, 'xn--ehqx7tcnnope.com');
+
+  const pwdCanonical = await deriveSitePassword('TestMantra#2026', 'xn--ehqx7tcnnope.com', 'lylyuanliang@gmail.com', 1, 'standard-16');
+  const pwdOnMirror = await deriveSitePassword('TestMantra#2026', mirrorAccs[0].serviceKey || 'gw-1.xn--ehqx7tcnnope.com', mirrorAccs[0].username, mirrorAccs[0].version, mirrorAccs[0].rulePreset);
+  assert.strictEqual(pwdOnMirror, pwdCanonical);
+});
+
+test('自动修复旧版遗留的 displayName 污染 serviceKey 与克隆重复分片', async () => {
+  for (const k of Object.keys(mockStorage)) {
+    delete mockStorage[k];
+  }
+
+  // 构造旧版本遗留的脏数据：主域被备注误写入 serviceKey: '三毛机场'，且存在克隆分片 gw-1/gw-2
+  mockStorage['mantra_meta_xn--ehqx7tcnnope.com'] = { displayName: '三毛机场', updatedAt: 1000 };
+  mockStorage['mantra_accs_xn--ehqx7tcnnope.com'] = [{
+    username: 'lylyuanliang@gmail.com',
+    version: 1,
+    rulePreset: 'standard-16',
+    displayName: '三毛机场',
+    serviceKey: '三毛机场',
+    aliases: ['gw-1.三毛机场.com'],
+    tag: 'Personal',
+    createdAt: 1000,
+    updatedAt: 1000,
+  }];
+  mockStorage['mantra_accs_gw-1.xn--ehqx7tcnnope.com'] = [{
+    username: 'lylyuanliang@gmail.com',
+    version: 1,
+    rulePreset: 'standard-16',
+    displayName: '三毛机场',
+    serviceKey: '三毛机场',
+    tag: '已关联: 三毛机场.com',
+    createdAt: 1000,
+    updatedAt: 1000,
+  }];
+  mockStorage['mantra_accs_gw-2.xn--ehqx7tcnnope.com'] = [{
+    username: 'lylyuanliang@gmail.com',
+    version: 1,
+    rulePreset: 'standard-16',
+    displayName: '三毛机场',
+    serviceKey: '三毛机场',
+    tag: '已关联: 三毛机场.com',
+    createdAt: 1000,
+    updatedAt: 1000,
+  }];
+
+  const manifest = await getAllAccountsManifest();
+  assert.strictEqual(manifest.length, 1);
+  assert.strictEqual(manifest[0].domain, 'xn--ehqx7tcnnope.com');
+  assert.ok(manifest[0].associatedDomains.includes('gw-1.三毛机场.com'));
+  assert.ok(manifest[0].associatedDomains.includes('gw-2.三毛机场.com'));
+
+  const healedOnMirror = await getAccountsForDomain('gw-1.xn--ehqx7tcnnope.com');
+  assert.strictEqual(healedOnMirror.length, 1);
+  assert.strictEqual(healedOnMirror[0].serviceKey, 'xn--ehqx7tcnnope.com');
+});
+
+test('会话缓存默认 TTL 为 15 秒且到期自动锁定', async () => {
+  assert.strictEqual(DEFAULT_SESSION_TTL_SECONDS, 15);
+  const unlocked = await unlockSession('MantraSecret!123');
+  assert.strictEqual(unlocked.isUnlocked, true);
+  assert.strictEqual(unlocked.ttlRemaining, 15);
+
+  const active = await getSessionState();
+  assert.strictEqual(active.isUnlocked, true);
+  assert.ok(active.ttlRemaining > 0 && active.ttlRemaining <= 15);
+
+  // 模拟超时后读取应自动清空并锁定
+  mockStorage['mantra_active_session'].expiresAt = Date.now() - 1000;
+  const expired = await getSessionState();
+  assert.strictEqual(expired.isUnlocked, false);
+  assert.strictEqual(expired.mantra, null);
+  assert.strictEqual(expired.ttlRemaining, 0);
 });

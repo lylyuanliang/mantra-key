@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn test_ipc_dispatcher_ping_and_handshake() {
-        let session = SessionManager::new(Duration::from_secs(900));
+        let session = SessionManager::new(Duration::from_secs(15));
         let dispatcher = IpcDispatcher::new(session);
 
         let ping_req = IpcRequest {
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn test_ipc_dispatcher_derive_requires_unlock() {
-        let session = SessionManager::new(Duration::from_secs(900));
+        let session = SessionManager::new(Duration::from_secs(15));
         let dispatcher = IpcDispatcher::new(session.clone());
 
         // 未解锁时请求派生密码
@@ -400,7 +400,7 @@ mod tests {
 
     #[test]
     fn test_ipc_dispatcher_stage_and_commit_pwd() {
-        let session = SessionManager::new(Duration::from_secs(900));
+        let session = SessionManager::new(Duration::from_secs(15));
         let dispatcher = IpcDispatcher::new(session.clone());
         session.unlock(MasterSeed::new([11u8; 32]));
 

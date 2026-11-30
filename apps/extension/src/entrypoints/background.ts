@@ -9,6 +9,7 @@ import {
   getSessionState,
   unlockSession,
   lockSession,
+  DEFAULT_SESSION_TTL_SECONDS,
   getAccountsForDomain,
   saveAccountForDomain,
   deleteAccountFromDomain,
@@ -373,7 +374,7 @@ export default defineBackground(() => {
         sendResponse({ status: 'error', message: '记忆口令不能为空' });
         return false;
       }
-      unlockSession(mantra, 900).then((session) => {
+      unlockSession(mantra, DEFAULT_SESSION_TTL_SECONDS).then((session) => {
         sendResponse({ status: 'ok', session });
       }).catch((err) => {
         sendResponse({ status: 'error', message: err?.message });

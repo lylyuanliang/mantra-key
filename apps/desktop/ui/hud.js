@@ -154,7 +154,7 @@
   // -------------------------------------------------------------------------
   // 3. 会话与选择状态
   // -------------------------------------------------------------------------
-  let sessionSecondsRemaining = 900;
+  let sessionSecondsRemaining = 15;
   let isSessionLocked = false;
   let sessionTimerId = null;
   let canaryDebounceTimer = null;
@@ -211,7 +211,7 @@
 
   function refreshSession() {
     if (!isSessionLocked) {
-      sessionSecondsRemaining = 900;
+      sessionSecondsRemaining = 15;
       updateSessionDisplay();
     }
   }
@@ -228,10 +228,10 @@
 
   function unlockSession() {
     isSessionLocked = false;
-    sessionSecondsRemaining = 900;
+    sessionSecondsRemaining = 15;
     updateSessionDisplay();
     if (sessionDot) sessionDot.className = 'status-dot active';
-    showToast('会话已就绪，15分钟防超时保护中', 'success', '🛡️');
+    showToast('会话已就绪，15秒防超时保护中', 'success', '🛡️');
   }
 
   function showToast(message, type = 'info', icon = '⚡') {

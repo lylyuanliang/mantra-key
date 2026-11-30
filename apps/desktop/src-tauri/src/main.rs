@@ -29,7 +29,7 @@ async fn main() {
     println!("  密诀桌面安全中枢与守护服务");
     println!("============================================================");
     println!();
-    println!("  [OK] Session TTL Manager (15m auto-lock): Active");
+    println!("  [OK] Session TTL Manager (15s auto-lock): Active");
     println!("  [OK] Cryptographic Engine (PBKDF2 / Argon2): Ready");
     println!("  [OK] Windows SendInput Injector: Ready");
     println!("  [OK] IPC Dispatcher Relay: Listening");
@@ -42,8 +42,8 @@ async fn main() {
     println!("============================================================");
     println!();
 
-    // 初始化 15 分钟 (900s) TTL 安全会话管理器
-    let session = SessionManager::new(Duration::from_secs(900));
+    // 初始化 15 秒 (15s) TTL 安全会话管理器
+    let session = SessionManager::new(Duration::from_secs(15));
 
     // 初始化 IPC 指令分发器与 SendInput 仿真器
     let _dispatcher = IpcDispatcher::new(session.clone());

@@ -32,6 +32,138 @@ export interface DomainMeta {
 const SESSION_STORAGE_KEY = 'mantra_active_session';
 const ACCOUNTS_PREFIX = 'mantra_accs_';
 const DOMAIN_META_PREFIX = 'mantra_meta_';
+export const DEFAULT_SESSION_TTL_SECONDS = 15;
+
+/**
+ * 判断账号的 serviceKey 是否由历史版本 setDomainDisplayName 错误写入的站点备注名
+ * （仅当 serviceKey === displayName 且不同于域名本身，且并非用户通过高级服务标识显式创建时成立）
+ */
+function isPoisonedDisplayNameServiceKey(
+  acc: AccountRecord,
+  sourceDomain: string,
+  metaDisplayName?: string
+): boolean {
+  const sk = (acc.serviceKey || '').trim();
+  const disp = (metaDisplayName || acc.displayName || '').trim();
+  if (!sk || !disp || sk !== disp) return false;
+
+  const cleanSource = sourceDomain.trim().toLowerCase();
+  const sourceUnicode = toUnicodeDomain(cleanSource).toLowerCase();
+  if (sk.toLowerCase() === cleanSource || sk.toLowerCase() === sourceUnicode) {
+    return false;
+  }
+
+  return !(acc.tag && acc.tag.startsWith('服务:'));
+}
+
+/**
+ * 清理单个存储分片中由历史备注逻辑误注入的 serviceKey
+ */
+function sanitizeDomainAccounts(
+  accounts: AccountRecord[],
+  sourceDomain: string,
+  metaDisplayName?: string
+): { accounts: AccountRecord[]; changed: boolean } {
+  let changed = false;
+  const sanitized = accounts.map((acc) => {
+    if (isPoisonedDisplayNameServiceKey(acc, sourceDomain, metaDisplayName)) {
+      changed = true;
+      const next = { ...acc };
+      delete next.serviceKey;
+      return next;
+    }
+    return acc;
+  });
+  return { accounts: sanitized, changed };
+}
+
+/**
+ * 自动修复历史遗留的异常数据：
+ * 1. 清除因修改站点备注名称而被误写入的 serviceKey
+ * 2. 将早期 linkDomainToExisting 克隆生成的“已关联:*”重复分片合并回源站点 aliases 并清理冗余分片
+ */
+async function repairLegacyMultiDomainStorage(allStorage: Record<string, any>): Promise<Record<string, any>> {
+  const updates: Record<string, any> = {};
+  const removals: string[] = [];
+
+  // 1. 先修复各分片内部被 displayName 污染的 serviceKey
+  for (const [key, val] of Object.entries(allStorage)) {
+    if (!key.startsWith(ACCOUNTS_PREFIX) || !Array.isArray(val) || val.length === 0) continue;
+    const domain = key.substring(ACCOUNTS_PREFIX.length).toLowerCase();
+    const meta = allStorage[`${DOMAIN_META_PREFIX}${domain}`] as DomainMeta | undefined;
+    const { accounts: sanitized, changed } = sanitizeDomainAccounts(val as AccountRecord[], domain, meta?.displayName);
+    if (changed) {
+      allStorage[key] = sanitized;
+      updates[key] = sanitized;
+    }
+  }
+
+  // 2. 识别并折叠早期自动关联产生的冗余克隆分片 (所有记录均带 "已关联: <源域名>" 标记)
+  for (const [targetKey, val] of Object.entries(allStorage)) {
+    if (!targetKey.startsWith(ACCOUNTS_PREFIX) || !Array.isArray(val) || val.length === 0) continue;
+    const targetAccs = val as AccountRecord[];
+    if (!targetAccs.every((acc) => Boolean(acc.tag && acc.tag.startsWith('已关联:')))) continue;
+
+    const targetDomain = targetKey.substring(ACCOUNTS_PREFIX.length).toLowerCase();
+    const linkedRaw = targetAccs[0].tag!.replace(/^已关联:\s*/, '').trim().toLowerCase();
+    const linkedUnicode = toUnicodeDomain(linkedRaw).toLowerCase();
+
+    let matchedSourceKey: string | null = null;
+    for (const [candKey, candVal] of Object.entries(allStorage)) {
+      if (candKey === targetKey || !candKey.startsWith(ACCOUNTS_PREFIX) || !Array.isArray(candVal) || candVal.length === 0) {
+        continue;
+      }
+      const candDomain = candKey.substring(ACCOUNTS_PREFIX.length).toLowerCase();
+      const candUnicode = toUnicodeDomain(candDomain).toLowerCase();
+      const candAccs = candVal as AccountRecord[];
+      if (candAccs.every((acc) => Boolean(acc.tag && acc.tag.startsWith('已关联:')))) continue;
+
+      if (candDomain === linkedRaw || candUnicode === linkedRaw || candDomain === linkedUnicode || candUnicode === linkedUnicode) {
+        matchedSourceKey = candKey;
+        break;
+      }
+    }
+
+    if (!matchedSourceKey) continue;
+
+    const sourceAccs = allStorage[matchedSourceKey] as AccountRecord[];
+    const targetUnicode = toUnicodeDomain(targetDomain).toLowerCase();
+    const nextSourceAccs = sourceAccs.map((acc) => {
+      const existingAliases = Array.isArray(acc.aliases) ? [...acc.aliases] : [];
+      const hasAlias = existingAliases.some((item) => {
+        const norm = toUnicodeDomain(item.trim().toLowerCase());
+        return norm === targetUnicode || norm === targetDomain;
+      });
+      if (!hasAlias && targetUnicode) {
+        existingAliases.push(targetUnicode);
+      }
+      return {
+        ...acc,
+        aliases: existingAliases.length > 0 ? existingAliases : undefined,
+        updatedAt: Date.now(),
+      };
+    });
+
+    allStorage[matchedSourceKey] = nextSourceAccs;
+    updates[matchedSourceKey] = nextSourceAccs;
+    delete allStorage[targetKey];
+    removals.push(targetKey);
+
+    const targetMetaKey = `${DOMAIN_META_PREFIX}${targetDomain}`;
+    if (allStorage[targetMetaKey]) {
+      delete allStorage[targetMetaKey];
+      removals.push(targetMetaKey);
+    }
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await chrome.storage.local.set(updates);
+  }
+  if (removals.length > 0) {
+    await chrome.storage.local.remove(removals);
+  }
+  return allStorage;
+}
 
 /**
  * 获取指定域名的自定义别名
@@ -73,17 +205,24 @@ export async function setDomainDisplayName(domain: string, displayName: string):
     }
   });
 
-  // 2. 同步更新该域名下所有账号记录
+  // 2. 同步更新该域名下所有账号记录的展示备注（严禁修改或覆写密码派生基准 serviceKey）
   const accKey = `${ACCOUNTS_PREFIX}${dKey}`;
-  const allStorage = await chrome.storage.local.get([accKey]);
+  const allStorage = await chrome.storage.local.get([accKey, metaKey]);
+  const prevDisplayName = (allStorage[metaKey] as DomainMeta | undefined)?.displayName;
   const accs = (allStorage[accKey] as AccountRecord[]) || [];
   if (Array.isArray(accs) && accs.length > 0) {
-    const updated = accs.map((a) => ({
-      ...a,
-      displayName: trimmedName || undefined,
-      serviceKey: a.serviceKey || trimmedName || undefined,
-      updatedAt: now
-    }));
+    const updated = accs.map((a) => {
+      const poisoned = isPoisonedDisplayNameServiceKey(a, dKey, prevDisplayName || a.displayName);
+      const next: AccountRecord = {
+        ...a,
+        displayName: trimmedName || undefined,
+        updatedAt: now
+      };
+      if (poisoned) {
+        delete next.serviceKey;
+      }
+      return next;
+    });
     await chrome.storage.local.set({ [accKey]: updated });
   }
 }
@@ -133,7 +272,8 @@ export async function getAccountsForDomain(domain: string, pageTitle = ''): Prom
   ).filter(Boolean);
 
   try {
-    const allStorage = await chrome.storage.local.get(null);
+    const rawStorage = await chrome.storage.local.get(null);
+    const allStorage = await repairLegacyMultiDomainStorage(rawStorage);
     const resultMap = new Map<string, AccountRecord>();
 
     // 1. 先加入本域名及其根域名、Unicode 形式直接绑定的账号
@@ -142,8 +282,11 @@ export async function getAccountsForDomain(domain: string, pageTitle = ''): Prom
       const list = Array.isArray(allStorage[key]) ? (allStorage[key] as AccountRecord[]) : [];
       for (const item of list) {
         if (item?.username && !resultMap.has(item.username.toLowerCase())) {
+          const resolvedServiceKey =
+            item.serviceKey?.trim() || (cand !== rawDomain ? cand : undefined);
           resultMap.set(item.username.toLowerCase(), {
             ...item,
+            serviceKey: resolvedServiceKey,
             tag: item.tag || (cand !== rawDomain ? `根域匹配: ${cand}` : undefined)
           });
         }
@@ -155,6 +298,7 @@ export async function getAccountsForDomain(domain: string, pageTitle = ''): Prom
       if (!key.startsWith(ACCOUNTS_PREFIX) || !Array.isArray(val)) {
         continue;
       }
+      const sourceDomain = key.substring(ACCOUNTS_PREFIX.length).toLowerCase();
       for (const item of val as AccountRecord[]) {
         if (!item?.username || resultMap.has(item.username.toLowerCase())) continue;
 
@@ -179,9 +323,12 @@ export async function getAccountsForDomain(domain: string, pageTitle = ''): Prom
           pageTitle.toLowerCase().includes(serviceKey);
 
         if (isAliasMatched || isServiceMatched || isTitleMatched) {
+          const resolvedServiceKey =
+            item.serviceKey?.trim() || (sourceDomain !== rawDomain ? sourceDomain : undefined);
           resultMap.set(item.username.toLowerCase(), {
             ...item,
-            tag: item.tag || (item.serviceKey ? `服务: ${item.serviceKey}` : (isTitleMatched ? `标题识别: ${serviceKey}` : '镜像同步'))
+            serviceKey: resolvedServiceKey,
+            tag: item.tag || (item.serviceKey ? `服务: ${item.serviceKey}` : (isTitleMatched ? `标题识别: ${serviceKey}` : `镜像关联: ${toUnicodeDomain(sourceDomain)}`))
           });
         }
       }
@@ -208,7 +355,8 @@ export interface DomainAccountsGroup {
  */
 export async function getAllAccountsManifest(): Promise<DomainAccountsGroup[]> {
   try {
-    const allStorage = await chrome.storage.local.get(null);
+    const rawStorage = await chrome.storage.local.get(null);
+    const allStorage = await repairLegacyMultiDomainStorage(rawStorage);
     const groups: DomainAccountsGroup[] = [];
 
     // 1. 扫描建立多端关联别名与通用服务索引
@@ -303,89 +451,73 @@ export async function getAllAccountsManifest(): Promise<DomainAccountsGroup[]> {
 }
 
 /**
- * 将某个已有域名的账号或服务关联到当前域名 (快速设为别名并深度对齐密码派生基底)
+ * 将某个已有域名的账号或服务关联到当前域名 (将当前域名归入源站点别名并统一派生基准，不克隆重复站点记录)
  */
 export async function linkDomainToExisting(targetDomain: string, sourceDomain: string): Promise<boolean> {
   if (!targetDomain || !sourceDomain) return false;
-  const sourceKey = `${ACCOUNTS_PREFIX}${sourceDomain.toLowerCase()}`;
-  const allStorage = await chrome.storage.local.get(null);
+  const cleanSource = sourceDomain.trim().toLowerCase();
+  const sourceUnicode = toUnicodeDomain(cleanSource).toLowerCase();
+  const targetRaw = targetDomain.trim().toLowerCase();
+  const targetUnicode = toUnicodeDomain(targetRaw).toLowerCase();
+  const targetAlias = normalizeDomainAliasInput(targetRaw) || targetUnicode || targetRaw;
+
+  const rawStorage = await chrome.storage.local.get(null);
+  const allStorage = await repairLegacyMultiDomainStorage(rawStorage);
+
+  const primarySourceKey = `${ACCOUNTS_PREFIX}${cleanSource}`;
+  const fallbackSourceKey = `${ACCOUNTS_PREFIX}${sourceUnicode}`;
+  const sourceKey = Array.isArray(allStorage[primarySourceKey]) && allStorage[primarySourceKey].length > 0
+    ? primarySourceKey
+    : fallbackSourceKey;
   const sourceAccs = allStorage[sourceKey] as AccountRecord[] | undefined;
   if (!Array.isArray(sourceAccs) || sourceAccs.length === 0) return false;
 
-  const targetUnicode = toUnicodeDomain(targetDomain).toLowerCase();
-  const targetRaw = targetDomain.toLowerCase();
+  if (targetRaw === cleanSource || targetUnicode === sourceUnicode) {
+    return true;
+  }
 
   // 1. 确定统一的 serviceKey 派生基准：
-  // 优先沿用源站点已有的 serviceKey；若未设置，则以源站点规范域名作为所有镜像别名的统一基底
-  const canonicalServiceKey = sourceAccs.find((a) => a.serviceKey)?.serviceKey || sourceDomain.toLowerCase();
+  // 优先沿用源站点显式设置的 serviceKey；若未设置，则以源站点规范域名作为统一派生基底
+  const canonicalSourceDomain = sourceKey.substring(ACCOUNTS_PREFIX.length);
+  const canonicalServiceKey = sourceAccs.find((a) => a.serviceKey)?.serviceKey || canonicalSourceDomain;
+  const now = Date.now();
 
-  // 2. 更新源站点的记录：固化 serviceKey 并追加 target 域名别名
+  // 2. 更新源站点的记录：固化 serviceKey 并追加规范化的 target 域名别名（避免插入 punycode+unicode 重复别名）
   const updatedSource = sourceAccs.map((acc) => {
     const existingAliases = Array.isArray(acc.aliases) ? [...acc.aliases] : [];
-    if (!existingAliases.includes(targetUnicode)) {
-      existingAliases.push(targetUnicode);
-    }
-    if (!existingAliases.includes(targetRaw) && targetRaw !== targetUnicode) {
-      existingAliases.push(targetRaw);
+    const hasMatch = existingAliases.some((item) => {
+      const norm = toUnicodeDomain(item.trim().toLowerCase());
+      return norm === targetAlias || norm === targetRaw;
+    });
+    if (!hasMatch && targetAlias) {
+      existingAliases.push(targetAlias);
     }
     return {
       ...acc,
-      serviceKey: canonicalServiceKey,
+      serviceKey: acc.serviceKey || canonicalServiceKey,
       aliases: existingAliases,
-      updatedAt: Date.now()
+      updatedAt: now
     };
   });
 
-  // 3. 关键修复：同步修复目标站点 targetDomain 下可能存在的历史错误记录！
-  // 若目标站点曾录入了该账号（如在镜像站误录入导致生成错误密码），
-  // 将其 serviceKey 强制修改为 canonicalServiceKey，并且版本号、规则等对齐到源站点；
-  // 若目标站点尚未保存该账号，直接克隆源站账号并打上统一 serviceKey
-  const targetKey = `${ACCOUNTS_PREFIX}${targetRaw}`;
-  const existingTargetAccs = (allStorage[targetKey] as AccountRecord[] | undefined) || [];
-  const updatedTarget: AccountRecord[] = [];
+  await chrome.storage.local.set({ [sourceKey]: updatedSource });
 
-  for (const srcAcc of updatedSource) {
-    const foundTarget = existingTargetAccs.find(
-      (t) => t.username.toLowerCase() === srcAcc.username.toLowerCase()
-    );
-    if (foundTarget) {
-      // 覆盖旧的错误记录，强制将密码生成基底与参数切换为 canonicalServiceKey
-      updatedTarget.push({
-        ...foundTarget,
-        serviceKey: canonicalServiceKey,
-        version: srcAcc.version,
-        rulePreset: srcAcc.rulePreset,
-        tag: `已关联: ${toUnicodeDomain(sourceDomain)}`,
-        updatedAt: Date.now(),
-      });
-    } else {
-      // 目标站新建镜像记录
-      updatedTarget.push({
-        ...srcAcc,
-        serviceKey: canonicalServiceKey,
-        tag: `已关联: ${toUnicodeDomain(sourceDomain)}`,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+  // 3. 清理目标镜像域名下的冗余/误建分片，避免清单出现重复站点卡片
+  const keysToRemove: string[] = [];
+  for (const candidateTarget of Array.from(new Set([targetRaw, targetUnicode]))) {
+    const tAccKey = `${ACCOUNTS_PREFIX}${candidateTarget}`;
+    const tMetaKey = `${DOMAIN_META_PREFIX}${candidateTarget}`;
+    if (tAccKey !== sourceKey && tAccKey in allStorage) {
+      keysToRemove.push(tAccKey);
+    }
+    if (tMetaKey !== `${DOMAIN_META_PREFIX}${canonicalSourceDomain}` && tMetaKey in allStorage) {
+      keysToRemove.push(tMetaKey);
     }
   }
-
-  // 保留 target 站原来存在但 source 站没有的其他独立账号 (将其 serviceKey 也同步设为 canonicalServiceKey)
-  for (const tAcc of existingTargetAccs) {
-    if (!updatedTarget.some((u) => u.username.toLowerCase() === tAcc.username.toLowerCase())) {
-      updatedTarget.push({
-        ...tAcc,
-        serviceKey: canonicalServiceKey,
-        tag: `已关联: ${toUnicodeDomain(sourceDomain)}`,
-        updatedAt: Date.now(),
-      });
-    }
+  if (keysToRemove.length > 0) {
+    await chrome.storage.local.remove(keysToRemove);
   }
 
-  await chrome.storage.local.set({
-    [sourceKey]: updatedSource,
-    [targetKey]: updatedTarget,
-  });
   return true;
 }
 
@@ -432,12 +564,15 @@ export async function addDomainAlias(
   }
 
   const sourceKey = `${ACCOUNTS_PREFIX}${cleanSource}`;
-  const res = await chrome.storage.local.get([sourceKey]);
-  const sourceAccs = Array.isArray(res[sourceKey]) ? (res[sourceKey] as AccountRecord[]) : [];
-  if (sourceAccs.length === 0) {
+  const metaKey = `${DOMAIN_META_PREFIX}${cleanSource}`;
+  const res = await chrome.storage.local.get([sourceKey, metaKey]);
+  const rawSourceAccs = Array.isArray(res[sourceKey]) ? (res[sourceKey] as AccountRecord[]) : [];
+  if (rawSourceAccs.length === 0) {
     return { ok: false, message: '当前站点尚无账号记录，无法添加关联域名' };
   }
 
+  const metaDisplayName = (res[metaKey] as DomainMeta | undefined)?.displayName;
+  const { accounts: sourceAccs } = sanitizeDomainAccounts(rawSourceAccs, cleanSource, metaDisplayName);
   const canonicalServiceKey = sourceAccs.find((a) => a.serviceKey)?.serviceKey || cleanSource;
   const now = Date.now();
   let alreadyExists = false;
@@ -534,7 +669,54 @@ export async function removeDomainAlias(sourceDomain: string, rawAlias: string):
 }
 
 /**
- * 保存或更新指定域名的账号记录
+ * 解析并定位实际持有指定账号的存储 Key（优先本域名直存分片，其次回溯根域或别名归属分片）
+ */
+async function resolveOwnerStorageKey(
+  domain: string,
+  username: string
+): Promise<{ storageKey: string; accounts: AccountRecord[] } | null> {
+  const cleanDomain = domain.trim().toLowerCase();
+  const unicodeDomain = toUnicodeDomain(cleanDomain).toLowerCase();
+  const rootRaw = getRootDomain(cleanDomain);
+  const rootUnicode = toUnicodeDomain(rootRaw).toLowerCase();
+  const candidateDomains = Array.from(
+    new Set([cleanDomain, unicodeDomain, rootRaw, rootUnicode])
+  ).filter(Boolean);
+
+  const rawStorage = await chrome.storage.local.get(null);
+  const allStorage = await repairLegacyMultiDomainStorage(rawStorage);
+  const targetUser = username.trim().toLowerCase();
+
+  for (const cand of candidateDomains) {
+    const key = `${ACCOUNTS_PREFIX}${cand}`;
+    const list = Array.isArray(allStorage[key]) ? (allStorage[key] as AccountRecord[]) : [];
+    if (list.some((item) => item?.username?.toLowerCase() === targetUser)) {
+      return { storageKey: key, accounts: [...list] };
+    }
+  }
+
+  for (const [key, val] of Object.entries(allStorage)) {
+    if (!key.startsWith(ACCOUNTS_PREFIX) || !Array.isArray(val)) continue;
+    const list = val as AccountRecord[];
+    for (const item of list) {
+      if (!item?.username || item.username.toLowerCase() !== targetUser) continue;
+      const aliases = Array.isArray(item.aliases) ? item.aliases : [];
+      const isAliasMatched = aliases.some((pattern) =>
+        candidateDomains.some((cand) => matchDomainAlias(pattern, cand))
+      );
+      const sk = (item.serviceKey || '').trim().toLowerCase();
+      const isServiceMatched = Boolean(sk) && candidateDomains.some((cand) => cand.includes(sk) || sk.includes(cand));
+      if (isAliasMatched || isServiceMatched) {
+        return { storageKey: key, accounts: [...list] };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * 保存或更新指定域名的账号记录（仅读取当前分片或已有归属分片，严禁把兄弟/根域账号克隆成新卡片）
  */
 export async function saveAccountForDomain(
   domain: string,
@@ -543,11 +725,12 @@ export async function saveAccountForDomain(
   if (!domain) throw new Error('域名不能为空');
   if (!account.username) throw new Error('账号名称不能为空');
 
-  const key = `${ACCOUNTS_PREFIX}${domain.toLowerCase()}`;
-  const existing = await getAccountsForDomain(domain);
+  const rawKey = `${ACCOUNTS_PREFIX}${domain.toLowerCase()}`;
+  const res = await chrome.storage.local.get([rawKey]);
+  const existing = Array.isArray(res[rawKey]) ? ([...(res[rawKey] as AccountRecord[])]) : [];
   const now = Date.now();
 
-  // 若当前账号未显式指定 serviceKey，但本站点已有关联的 serviceKey，自动继承
+  // 若当前账号未显式指定 serviceKey，但本分片已有关联的 serviceKey，自动继承
   let finalServiceKey = account.serviceKey;
   if (!finalServiceKey) {
     const existingWithServiceKey = existing.find((a) => a.serviceKey)?.serviceKey;
@@ -582,25 +765,25 @@ export async function saveAccountForDomain(
     existing.unshift(finalRecord);
   }
 
-  await chrome.storage.local.set({ [key]: existing });
+  await chrome.storage.local.set({ [rawKey]: existing });
   return finalRecord;
 }
 
 /**
- * 删除指定域名的某个账号
+ * 删除指定域名的某个账号（若为根域/别名继承账号，则在真实归属分片中移除）
  */
 export async function deleteAccountFromDomain(domain: string, username: string): Promise<void> {
   if (!domain || !username) return;
-  const key = `${ACCOUNTS_PREFIX}${domain.toLowerCase()}`;
-  const existing = await getAccountsForDomain(domain);
-  const filtered = existing.filter(
+  const owner = await resolveOwnerStorageKey(domain, username);
+  if (!owner) return;
+  const filtered = owner.accounts.filter(
     (item) => item.username.toLowerCase() !== username.toLowerCase()
   );
-  await chrome.storage.local.set({ [key]: filtered });
+  await chrome.storage.local.set({ [owner.storageKey]: filtered });
 }
 
 /**
- * 调整指定账号的版本号 (v1 -> v2)
+ * 调整指定账号的版本号 (v1 -> v2)（若为根域/别名继承账号，则在真实归属分片中更新）
  */
 export async function updateAccountVersion(
   domain: string,
@@ -608,21 +791,21 @@ export async function updateAccountVersion(
   newVersion: number
 ): Promise<AccountRecord | null> {
   if (!domain || !username || newVersion < 1) return null;
-  const key = `${ACCOUNTS_PREFIX}${domain.toLowerCase()}`;
-  const existing = await getAccountsForDomain(domain);
-  const target = existing.find(
+  const owner = await resolveOwnerStorageKey(domain, username);
+  if (!owner) return null;
+  const target = owner.accounts.find(
     (item) => item.username.toLowerCase() === username.toLowerCase()
   );
   if (!target) return null;
 
   target.version = newVersion;
   target.updatedAt = Date.now();
-  await chrome.storage.local.set({ [key]: existing });
+  await chrome.storage.local.set({ [owner.storageKey]: owner.accounts });
   return target;
 }
 
 /**
- * 读取当前主口令安全会话状态 (带 15 分钟 TTL 物理超时判断)
+ * 读取当前主口令安全会话状态 (带 15 秒 TTL 物理超时判断)
  */
 export async function getSessionState(): Promise<SessionState> {
   try {
@@ -670,11 +853,11 @@ export async function getSessionState(): Promise<SessionState> {
 }
 
 /**
- * 激活/解锁主口令会话 (默认 15 分钟 TTL)
+ * 激活/解锁主口令会话 (默认 15 秒 TTL)
  */
 export async function unlockSession(
   mantra: string,
-  ttlSeconds: number = 900
+  ttlSeconds: number = DEFAULT_SESSION_TTL_SECONDS
 ): Promise<SessionState> {
   const canary = await computeCanary(mantra);
   const expiresAt = Date.now() + ttlSeconds * 1000;
@@ -698,7 +881,7 @@ export async function unlockSession(
 /**
  * 续期当前会话 (Keepalive)
  */
-export async function touchSession(ttlSeconds: number = 900): Promise<void> {
+export async function touchSession(ttlSeconds: number = DEFAULT_SESSION_TTL_SECONDS): Promise<void> {
   const current = await getSessionState();
   if (current.isUnlocked && current.mantra) {
     const expiresAt = Date.now() + ttlSeconds * 1000;

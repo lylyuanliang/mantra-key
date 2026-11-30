@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn test_session_explicit_lock_and_zeroize() {
-        let session = SessionManager::new(Duration::from_secs(900));
+        let session = SessionManager::new(Duration::from_secs(15));
         let seed = MasterSeed::new([42u8; 32]);
         session.unlock(seed);
         assert!(session.is_unlocked());

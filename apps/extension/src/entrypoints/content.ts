@@ -10,6 +10,8 @@ import {
   addDomainAlias,
   removeDomainAlias,
   setDomainDisplayName,
+  matchDomainAlias,
+  DEFAULT_SESSION_TTL_SECONDS,
   type DomainAccountsGroup,
 } from '../utils/storage';
 
@@ -27,6 +29,7 @@ export default defineContentScript({
     let activeToastEl: HTMLElement | null = null;
     let currentAnchorInput: HTMLInputElement | null = null;
     let bubbleOpenTimestamp = 0;
+    let bubbleTtlTimer: ReturnType<typeof setInterval> | null = null;
 
     type MantraTheme = 'light' | 'dark';
     let currentTheme: MantraTheme = 'light';
@@ -70,6 +73,10 @@ export default defineContentScript({
      * 关闭当前显示的输入框悬浮气泡
      */
     function closeBubble() {
+      if (bubbleTtlTimer) {
+        clearInterval(bubbleTtlTimer);
+        bubbleTtlTimer = null;
+      }
       if (activeBubbleEl && activeBubbleEl.parentNode) {
         activeBubbleEl.parentNode.removeChild(activeBubbleEl);
         activeBubbleEl = null;
@@ -333,7 +340,7 @@ export default defineContentScript({
         const msgRes = await safeSendMessage({ action: 'UNLOCK_SESSION', payload: { mantra: params.mantra } }, 1000);
         if (!msgRes) {
           try {
-            await unlockSession(params.mantra, 900);
+            await unlockSession(params.mantra, DEFAULT_SESSION_TTL_SECONDS);
           } catch {}
         }
       }
@@ -426,11 +433,19 @@ export default defineContentScript({
       bubble.setAttribute('data-theme', resolvedTheme);
 
       let isUnlocked = sessionRes?.data?.session_state === 'unlocked';
-      let ttlMinutes = Math.floor((sessionRes?.data?.ttl_remaining || 0) / 60);
+      let ttlRemaining = Math.max(0, Math.floor(sessionRes?.data?.ttl_remaining || 0));
       let canaryText = sessionRes?.data?.canary ? `[${sessionRes.data.canary}]` : '待计算';
       let accounts = accountsRes?.accounts || [];
       let allManifestGroups: DomainAccountsGroup[] = manifestInit.groups;
       let manifestContextLost = manifestInit.contextLost;
+
+      function formatTtlLabel(seconds: number): string {
+        if (seconds <= 0) return '0s';
+        if (seconds < 60) return `${seconds}s`;
+        const mins = Math.floor(seconds / 60);
+        const secs = seconds % 60;
+        return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
+      }
 
       // 气泡内部导航状态
       let currentView: 'main' | 'manifest' = 'main';
@@ -450,7 +465,7 @@ export default defineContentScript({
         if (footerEl) {
           footerEl.innerHTML = `
             <div class="mantra-telemetry-item">
-              <span>TTL: <span class="mantra-telemetry-highlight">${isUnlocked ? `${ttlMinutes}m` : '待就绪'}</span></span>
+              <span>TTL: <span class="mantra-telemetry-highlight">${isUnlocked ? formatTtlLabel(ttlRemaining) : '待就绪'}</span></span>
             </div>
             <div>•</div>
             <div class="mantra-telemetry-item">
@@ -558,7 +573,7 @@ export default defineContentScript({
             </div>
           `;
         } else if (selectedAcc) {
-          // 选择旧记录详情模式：点击记录后展开详情，引导输入口令（若在15分钟内则直接就绪），再出现填入按钮
+          // 选择旧记录详情模式：点击记录后展开详情，引导输入口令（若在15秒内则直接就绪），再出现填入按钮
           detailOrAddHtml = `
             <div class="bubble-account-detail-box">
               <div class="bubble-detail-meta-row">
@@ -577,7 +592,7 @@ export default defineContentScript({
               <!-- 口令状态与输入引导 -->
               ${isUnlocked ? `
                 <div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 6px; background: rgba(13, 148, 136, 0.1); border-radius: 6px; font-size: 10.5px; color: #0d9488;">
-                  <span>🟢 记忆口令已就绪 (15分钟有效)</span>
+                  <span>🟢 记忆口令已就绪 (15秒有效)</span>
                   <span class="mantra-inline-canary">${canaryText}</span>
                 </div>
               ` : `
@@ -766,11 +781,17 @@ export default defineContentScript({
               .replace(/'/g, '&#39;');
 
           itemsContainer.innerHTML = filtered.map((g) => {
-            const isCurrent = g.domain.toLowerCase() === currentDomain.toLowerCase();
+            const currentUnicode = toUnicodeDomain(currentDomain).toLowerCase();
+            const isCurrent = g.domain.toLowerCase() === currentDomain.toLowerCase() ||
+                              g.unicodeDomain.toLowerCase() === currentUnicode;
             const hasCustom = Boolean(g.displayName && g.displayName !== g.unicodeDomain && g.displayName !== g.domain);
             const title = hasCustom ? g.displayName! : g.unicodeDomain;
             const subtitle = hasCustom ? g.unicodeDomain : '';
             const assocList = Array.isArray(g.associatedDomains) ? g.associatedDomains : [];
+            const isAlreadyLinked = !isCurrent && assocList.some((pattern) =>
+              matchDomainAlias(pattern, currentDomain.toLowerCase()) ||
+              matchDomainAlias(pattern, currentUnicode)
+            );
 
             const assocPills = assocList.map((d) => {
               const safeD = escBubbleHtml(d);
@@ -812,11 +833,11 @@ export default defineContentScript({
                     ${subtitle ? `<span style="font-size: 9.5px; color: #64748b; margin-left: 17px;">🌐 ${escBubbleHtml(subtitle)}</span>` : ''}
                   </div>
                   <div style="display: flex; gap: 4px; flex-shrink: 0;">
-                    ${!isCurrent ? `
+                    ${isCurrent ? '<span style="font-size: 9px; color: #0d9488; font-weight: 600;">✓ 当前站点</span>' : (isAlreadyLinked ? '<span style="font-size: 9px; color: #0d9488; font-weight: 600;">🔗 已关联当前页</span>' : `
                       <button type="button" class="mantra-bubble-header-btn btn-link-this-group" data-domain="${escBubbleHtml(g.domain)}" data-name="${escBubbleHtml(title)}" style="padding: 2px 6px; color: #0d9488; border-color: #0d9488; white-space: nowrap;" title="将当前网页关联为此站点的镜像">
                         🔗 关联当前页
                       </button>
-                    ` : '<span style="font-size: 9px; color: #0d9488; font-weight: 600;">✓ 当前站点</span>'}
+                    `)}
                   </div>
                 </div>
                 <div class="bubble-alias-inline" style="display: none; gap: 4px; align-items: center;">
@@ -938,11 +959,15 @@ export default defineContentScript({
 
               if (res?.ok || res?.status === 'ok') {
                 showInPageToast(`🎉 成功将当前网页关联至 [${sourceName}]！`);
-                const refreshed = await safeSendMessage<{ accounts?: any[] }>({
-                  action: 'GET_ACCOUNTS_FOR_DOMAIN',
-                  payload: { domain: currentDomain, title: document.title }
-                }, 800);
-                accounts = refreshed?.accounts || await getAccountsForDomain(currentDomain, document.title);
+                const [refreshedAccs, refreshedManifest] = await Promise.all([
+                  safeSendMessage<{ accounts?: any[] }>({
+                    action: 'GET_ACCOUNTS_FOR_DOMAIN',
+                    payload: { domain: currentDomain, title: document.title }
+                  }, 800),
+                  loadManifestGroupsReliable(),
+                ]);
+                accounts = refreshedAccs?.accounts || await getAccountsForDomain(currentDomain, document.title);
+                allManifestGroups = refreshedManifest.groups;
                 selectedAccountIndex = 0;
                 isNewAccountMode = false;
                 currentView = 'main';
@@ -1282,7 +1307,7 @@ export default defineContentScript({
 
         <div class="mantra-bubble-footer" id="bubble-footer">
           <div class="mantra-telemetry-item">
-            <span>TTL: <span class="mantra-telemetry-highlight">${isUnlocked ? `${ttlMinutes}m` : '待就绪'}</span></span>
+            <span>TTL: <span class="mantra-telemetry-highlight">${isUnlocked ? formatTtlLabel(ttlRemaining) : '待就绪'}</span></span>
           </div>
           <div>•</div>
           <div class="mantra-telemetry-item">
@@ -1313,6 +1338,39 @@ export default defineContentScript({
 
       // 首次渲染主视图
       renderBubbleContent();
+
+      // 若处于已解锁会话，启动 1 秒粒度 TTL 倒计时，过期即刻锁定气泡状态
+      if (bubbleTtlTimer) {
+        clearInterval(bubbleTtlTimer);
+        bubbleTtlTimer = null;
+      }
+      if (isUnlocked && ttlRemaining > 0) {
+        bubbleTtlTimer = setInterval(() => {
+          if (!activeBubbleEl) {
+            if (bubbleTtlTimer) {
+              clearInterval(bubbleTtlTimer);
+              bubbleTtlTimer = null;
+            }
+            return;
+          }
+          if (ttlRemaining > 1) {
+            ttlRemaining -= 1;
+            updateFooter();
+          } else {
+            ttlRemaining = 0;
+            isUnlocked = false;
+            canaryText = '待计算';
+            if (bubbleTtlTimer) {
+              clearInterval(bubbleTtlTimer);
+              bubbleTtlTimer = null;
+            }
+            updateFooter();
+            if (currentView === 'main') {
+              renderMainView();
+            }
+          }
+        }, 1000);
+      }
     }
 
     /**
