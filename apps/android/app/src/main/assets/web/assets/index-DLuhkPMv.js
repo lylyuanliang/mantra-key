@@ -109,7 +109,7 @@ const __vitePreload = function preload(baseModule, deps, importerUrl) {
   });
 };
 const acceleratorPrefix = "https://ghproxy.net/";
-const version = "0.1.9.202611301749";
+const version = "0.1.8.202612010910";
 const defaultConfig = {
   acceleratorPrefix,
   version
