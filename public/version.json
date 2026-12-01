@@ -8,44 +8,44 @@
     "artifacts": {
         "mantra-key-chrome-extension-v0.1.8.202612010910.zip": {
             "name": "mantra-key-chrome-extension-v0.1.8.202612010910.zip",
-            "sha256": "",
-            "size": 0,
-            "sizeText": "待 CI 回写",
+            "sha256": "20263bc06ce12d177318d950f9550356f3076b92899da536c636fee085ccfbbf",
+            "size": 76776,
+            "sizeText": "75.0 KB",
             "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-chrome-extension-v0.1.8.202612010910.zip"
         },
         "mantra-key-desktop-v0.1.8.202612010910-windows-x64.zip": {
             "name": "mantra-key-desktop-v0.1.8.202612010910-windows-x64.zip",
-            "sha256": "",
-            "size": 0,
-            "sizeText": "待 CI 回写",
+            "sha256": "494ab0291ede0bdc6c07f78e9f6606776bf44ab45c2350570f78136fac4c5a64",
+            "size": 403643,
+            "sizeText": "394.2 KB",
             "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-desktop-v0.1.8.202612010910-windows-x64.zip"
         },
         "MantraKey-Setup-v0.1.8.202612010910-windows-x64.exe": {
             "name": "MantraKey-Setup-v0.1.8.202612010910-windows-x64.exe",
-            "sha256": "",
-            "size": 0,
-            "sizeText": "待 CI 回写",
+            "sha256": "6db0af49ed4ca4f57ed657b4b7acac7e4f98b66ebdd20230a82273e4acf6aa71",
+            "size": 2365925,
+            "sizeText": "2.26 MB",
             "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/MantraKey-Setup-v0.1.8.202612010910-windows-x64.exe"
         },
         "mantra-key-v0.1.8.202612010910-release.apk": {
             "name": "mantra-key-v0.1.8.202612010910-release.apk",
-            "sha256": "",
-            "size": 0,
-            "sizeText": "待 CI 回写",
+            "sha256": "36205e5fe5b82b643c883f748610e961bd9e806647817a11be3f5fb0655a307d",
+            "size": 5650481,
+            "sizeText": "5.39 MB",
             "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-v0.1.8.202612010910-release.apk"
         },
         "mantra-key-v0.1.8.202612010910-debug.apk": {
             "name": "mantra-key-v0.1.8.202612010910-debug.apk",
-            "sha256": "",
-            "size": 0,
-            "sizeText": "待 CI 回写",
+            "sha256": "e4c4eeb029a49b402637aa3a83e7feb9f33683380a32aea5741df354c6f316fd",
+            "size": 6941372,
+            "sizeText": "6.62 MB",
             "downloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-v0.1.8.202612010910-debug.apk"
         }
     },
     "releaseDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-v0.1.8.202612010910-release.apk",
     "debugDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-v0.1.8.202612010910-debug.apk",
-    "releaseSha256": "",
-    "debugSha256": "",
+    "releaseSha256": "36205e5fe5b82b643c883f748610e961bd9e806647817a11be3f5fb0655a307d",
+    "debugSha256": "e4c4eeb029a49b402637aa3a83e7feb9f33683380a32aea5741df354c6f316fd",
     "extensionDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-chrome-extension-v0.1.8.202612010910.zip",
     "desktopDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/mantra-key-desktop-v0.1.8.202612010910-windows-x64.zip",
     "desktopInstallerDownloadUrl": "https://github.com/lylyuanliang/mantra-key/releases/download/v0.1.8.202612010910/MantraKey-Setup-v0.1.8.202612010910-windows-x64.exe"
